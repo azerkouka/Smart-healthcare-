@@ -1,0 +1,10 @@
+{
+  "name": "smart-healthcare-validation-contrats",
+  "private": true,
+  "description": "Validation statique du SDL GraphQL et du document AsyncAPI",
+  "type": "module",
+  "dependencies": {
+    "@asyncapi/parser": "3.6.5",
+    "graphql": "16.15.0"
+  }
+}

@@ -1,0 +1,10 @@
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"
+                  xmlns:dpi="http://smart-healthcare.local/dpi/v1">
+  <soapenv:Header></soapenv:Header>
+  <soapenv:Body>
+    <dpi:ComparerGarantiesRequest>
+      <dpi:priseEnChargeA>PEC-PUB</dpi:priseEnChargeA>
+      <dpi:priseEnChargeB>PEC-PRIV</dpi:priseEnChargeB>
+    </dpi:ComparerGarantiesRequest>
+  </soapenv:Body>
+</soapenv:Envelope>

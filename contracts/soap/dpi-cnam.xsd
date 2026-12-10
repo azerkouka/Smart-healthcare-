@@ -1,0 +1,412 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Service 1 — Dossier Patient Informatisé & Facturation Assurance (SOAP)
+  Schéma XSD de référence (approche contract-first) : le WSDL importe ce schéma,
+  et les classes Java sont générées à partir de lui (JAXB, plugin Maven).
+  Les montants sont exprimés en dinars tunisiens (TND), 3 décimales (millimes).
+-->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           xmlns:dpi="http://smart-healthcare.local/dpi/v1"
+           targetNamespace="http://smart-healthcare.local/dpi/v1"
+           elementFormDefault="qualified"
+           version="1.0">
+
+  <!-- ===================================================================== -->
+  <!-- Types simples (nomenclatures)                                          -->
+  <!-- ===================================================================== -->
+
+  <!-- Identifiant unique patient (IUP) partagé par toute la plateforme : P001… -->
+  <xs:simpleType name="IdentifiantPatient">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="P[0-9]{3,6}"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- Numéro d'affilié CNAM simulé : 8 chiffres / 2 chiffres (rang de l'ayant droit) -->
+  <xs:simpleType name="NumeroAffilie">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="[0-9]{8}/[0-9]{2}"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="IdentifiantMedecin">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="M[0-9]{3,6}"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- Code d'acte du catalogue conventionnel, ex. C, CS, TLC, K-ECG, B-TROPO, Z-THORAX -->
+  <xs:simpleType name="CodeActe">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="[A-Z]{1,3}(-[A-Z0-9]{2,10})?"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- Code d'un régime de prise en charge, ex. PEC-PUB, PEC-PRIV, PEC-REMB -->
+  <xs:simpleType name="CodePriseEnCharge">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="PEC-[A-Z]{2,10}"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="Filiere">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="PUBLIQUE"/>        <!-- soins dans les structures publiques -->
+      <xs:enumeration value="PRIVEE"/>          <!-- médecin de famille, tiers payant -->
+      <xs:enumeration value="REMBOURSEMENT"/>   <!-- avance des frais puis remboursement -->
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="StatutDroits">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="OUVERTS"/>
+      <xs:enumeration value="FERMES"/>
+      <xs:enumeration value="SUSPENDUS"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- Lettres-clés de la nomenclature (valeurs simulées) -->
+  <xs:simpleType name="LettreCle">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="C"/>    <!-- consultation de médecine générale -->
+      <xs:enumeration value="CS"/>   <!-- consultation de spécialiste -->
+      <xs:enumeration value="TLC"/>  <!-- téléconsultation -->
+      <xs:enumeration value="K"/>    <!-- actes techniques -->
+      <xs:enumeration value="B"/>    <!-- biologie -->
+      <xs:enumeration value="Z"/>    <!-- radiologie / imagerie -->
+      <xs:enumeration value="TS"/>   <!-- transport sanitaire -->
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="MotifTaux">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="STANDARD"/>  <!-- taux de la prise en charge (80 % ou 50 %) -->
+      <xs:enumeration value="ALD"/>       <!-- affection longue durée : 100 %, hors plafond -->
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="Montant">
+    <xs:restriction base="xs:decimal">
+      <xs:fractionDigits value="3"/>
+      <xs:minInclusive value="0"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- Taux de remboursement en pourcentage : 0 à 100 -->
+  <xs:simpleType name="Taux">
+    <xs:restriction base="xs:decimal">
+      <xs:fractionDigits value="2"/>
+      <xs:minInclusive value="0"/>
+      <xs:maxInclusive value="100"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="AvantageGarantie">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="A"/>
+      <xs:enumeration value="B"/>
+      <xs:enumeration value="EGAL"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="CodeErreur">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="PATIENT_INCONNU"/>
+      <xs:enumeration value="DROITS_FERMES"/>
+      <xs:enumeration value="ACTE_NON_COUVERT"/>
+      <xs:enumeration value="ACTE_INCONNU"/>
+      <xs:enumeration value="MEDECIN_INCONNU"/>
+      <xs:enumeration value="PRISE_EN_CHARGE_INCONNUE"/>
+      <xs:enumeration value="PERIODE_INVALIDE"/>
+      <xs:enumeration value="REQUETE_INVALIDE"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- ===================================================================== -->
+  <!-- En-tête SOAP de corrélation (propagé par l'orchestrateur)              -->
+  <!-- ===================================================================== -->
+  <xs:element name="Correlation">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="correlationId" type="xs:string"/>
+        <xs:element name="emetteur" type="xs:string" minOccurs="0"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- ===================================================================== -->
+  <!-- Types complexes réutilisables                                          -->
+  <!-- ===================================================================== -->
+  <xs:complexType name="ActeDemande">
+    <xs:sequence>
+      <xs:element name="codeActe" type="dpi:CodeActe"/>
+      <xs:element name="quantite" type="xs:positiveInteger" default="1" minOccurs="0"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="LigneFeuilleDeSoins">
+    <xs:sequence>
+      <xs:element name="codeActe" type="dpi:CodeActe"/>
+      <xs:element name="libelle" type="xs:string"/>
+      <xs:element name="lettreCle" type="dpi:LettreCle"/>
+      <xs:element name="coefficient" type="xs:decimal"/>
+      <xs:element name="valeurLettre" type="dpi:Montant"/>
+      <xs:element name="quantite" type="xs:positiveInteger"/>
+      <!-- tarif conventionnel = coefficient × valeurLettre × quantite -->
+      <xs:element name="montant" type="dpi:Montant"/>
+      <xs:element name="tauxRemboursement" type="dpi:Taux"/>
+      <xs:element name="motifTaux" type="dpi:MotifTaux"/>
+      <xs:element name="partCNAM" type="dpi:Montant"/>
+      <xs:element name="partPatient" type="dpi:Montant"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="FeuilleDeSoins">
+    <xs:sequence>
+      <!-- Numérotation : FS-AAAA-NNNNNN -->
+      <xs:element name="numero" type="xs:string"/>
+      <xs:element name="dateEmission" type="xs:dateTime"/>
+      <xs:element name="identifiantPatient" type="dpi:IdentifiantPatient"/>
+      <xs:element name="numeroAffilie" type="dpi:NumeroAffilie"/>
+      <xs:element name="filiere" type="dpi:Filiere"/>
+      <xs:element name="medecinId" type="dpi:IdentifiantMedecin"/>
+      <xs:element name="lignes">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="ligne" type="dpi:LigneFeuilleDeSoins" maxOccurs="unbounded"/>
+          </xs:sequence>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="montantTotal" type="dpi:Montant"/>
+      <xs:element name="partCNAM" type="dpi:Montant"/>
+      <!-- ticket modérateur -->
+      <xs:element name="partPatient" type="dpi:Montant"/>
+      <!-- absent si la prise en charge n'a pas de plafond (filière publique, ALD) -->
+      <xs:element name="plafondRestantApres" type="dpi:Montant" minOccurs="0"/>
+      <xs:element name="referenceExterne" type="xs:string" minOccurs="0"/>
+      <xs:element name="certificat" type="dpi:Certificat"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <!-- Certification simulée : empreinte SHA-256 du contenu canonique -->
+  <xs:complexType name="Certificat">
+    <xs:sequence>
+      <xs:element name="emetteur" type="xs:string"/>
+      <xs:element name="dateCertification" type="xs:dateTime"/>
+      <xs:element name="algorithme" type="xs:string"/>
+      <xs:element name="empreinte" type="xs:string"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="ActeHistorique">
+    <xs:sequence>
+      <xs:element name="dateSoins" type="xs:dateTime"/>
+      <xs:element name="numeroFeuille" type="xs:string"/>
+      <xs:element name="codeActe" type="dpi:CodeActe"/>
+      <xs:element name="libelle" type="xs:string"/>
+      <xs:element name="lettreCle" type="dpi:LettreCle"/>
+      <xs:element name="coefficient" type="xs:decimal"/>
+      <xs:element name="quantite" type="xs:positiveInteger"/>
+      <xs:element name="montant" type="dpi:Montant"/>
+      <xs:element name="partCNAM" type="dpi:Montant"/>
+      <xs:element name="partPatient" type="dpi:Montant"/>
+      <xs:element name="medecinId" type="dpi:IdentifiantMedecin"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="AffectionLongueDuree">
+    <xs:sequence>
+      <xs:element name="code" type="xs:string"/>        <!-- ex. ALD-05 -->
+      <xs:element name="libelle" type="xs:string"/>     <!-- ex. Cardiopathie ischémique -->
+      <xs:element name="dateDebut" type="xs:date"/>
+      <xs:element name="dateFin" type="xs:date" minOccurs="0"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="TauxParLettreCle">
+    <xs:sequence>
+      <xs:element name="lettreCle" type="dpi:LettreCle"/>
+      <xs:element name="couvert" type="xs:boolean"/>
+      <xs:element name="taux" type="dpi:Taux"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="Garantie">
+    <xs:sequence>
+      <xs:element name="code" type="dpi:CodePriseEnCharge"/>
+      <xs:element name="libelle" type="xs:string"/>
+      <xs:element name="filiere" type="dpi:Filiere"/>
+      <xs:element name="tiersPayant" type="xs:boolean"/>
+      <!-- absent = pas de plafond annuel -->
+      <xs:element name="plafondAnnuel" type="dpi:Montant" minOccurs="0"/>
+      <xs:element name="taux" type="dpi:TauxParLettreCle" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="DifferenceGarantie">
+    <xs:sequence>
+      <!-- ex. TAUX, COUVERTURE, PLAFOND_ANNUEL, TIERS_PAYANT -->
+      <xs:element name="critere" type="xs:string"/>
+      <xs:element name="lettreCle" type="dpi:LettreCle" minOccurs="0"/>
+      <xs:element name="valeurA" type="xs:string"/>
+      <xs:element name="valeurB" type="xs:string"/>
+      <xs:element name="avantage" type="dpi:AvantageGarantie"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <!-- ===================================================================== -->
+  <!-- Opération 1 : verifierDroitsCNAM                                        -->
+  <!-- ===================================================================== -->
+  <xs:element name="VerifierDroitsCNAMRequest">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="identifiantPatient" type="dpi:IdentifiantPatient"/>
+        <xs:element name="codeActe" type="dpi:CodeActe"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <!--
+    Réponse normale = droits ouverts ET acte couvert, avec les conditions de prise en charge.
+    Un refus n'est pas une réponse normale : c'est un SOAP Fault typé (dpi:ErreurMetier)
+    avec le code DROITS_FERMES ou ACTE_NON_COUVERT.
+  -->
+  <xs:element name="VerifierDroitsCNAMResponse">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="identifiantPatient" type="dpi:IdentifiantPatient"/>
+        <xs:element name="numeroAffilie" type="dpi:NumeroAffilie"/>
+        <xs:element name="filiere" type="dpi:Filiere"/>
+        <xs:element name="priseEnCharge" type="dpi:CodePriseEnCharge"/>
+        <xs:element name="dateFinDroits" type="xs:date"/>
+        <xs:element name="codeActe" type="dpi:CodeActe"/>
+        <xs:element name="libelleActe" type="xs:string"/>
+        <xs:element name="tarifConventionnel" type="dpi:Montant"/>
+        <xs:element name="tauxRemboursement" type="dpi:Taux"/>
+        <xs:element name="motifTaux" type="dpi:MotifTaux"/>
+        <xs:element name="plafondAnnuel" type="dpi:Montant" minOccurs="0"/>
+        <xs:element name="plafondConsomme" type="dpi:Montant" minOccurs="0"/>
+        <xs:element name="plafondRestant" type="dpi:Montant" minOccurs="0"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- ===================================================================== -->
+  <!-- Opération 2 : emettreFeuilleDeSoins                                     -->
+  <!-- ===================================================================== -->
+  <xs:element name="EmettreFeuilleDeSoinsRequest">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="identifiantPatient" type="dpi:IdentifiantPatient"/>
+        <xs:element name="medecinId" type="dpi:IdentifiantMedecin"/>
+        <xs:element name="dateSoins" type="xs:dateTime" minOccurs="0"/>
+        <xs:element name="actes">
+          <xs:complexType>
+            <xs:sequence>
+              <xs:element name="acte" type="dpi:ActeDemande" maxOccurs="20"/>
+            </xs:sequence>
+          </xs:complexType>
+        </xs:element>
+        <!-- Référence de l'appelant (ex. identifiant de workflow) : rend l'émission idempotente -->
+        <xs:element name="referenceExterne" type="xs:string" minOccurs="0"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="EmettreFeuilleDeSoinsResponse">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="feuilleDeSoins" type="dpi:FeuilleDeSoins"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- ===================================================================== -->
+  <!-- Opération 3 : consulterHistorique                                       -->
+  <!-- ===================================================================== -->
+  <xs:element name="ConsulterHistoriqueRequest">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="identifiantPatient" type="dpi:IdentifiantPatient"/>
+        <xs:element name="dateDebut" type="xs:date"/>
+        <xs:element name="dateFin" type="xs:date"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="ConsulterHistoriqueResponse">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="identifiantPatient" type="dpi:IdentifiantPatient"/>
+        <xs:element name="nom" type="xs:string"/>
+        <xs:element name="prenom" type="xs:string"/>
+        <xs:element name="dateNaissance" type="xs:date"/>
+        <xs:element name="dateDebut" type="xs:date"/>
+        <xs:element name="dateFin" type="xs:date"/>
+        <xs:element name="affectionsLongueDuree">
+          <xs:complexType>
+            <xs:sequence>
+              <xs:element name="ald" type="dpi:AffectionLongueDuree" minOccurs="0" maxOccurs="unbounded"/>
+            </xs:sequence>
+          </xs:complexType>
+        </xs:element>
+        <xs:element name="actes">
+          <xs:complexType>
+            <xs:sequence>
+              <xs:element name="acte" type="dpi:ActeHistorique" minOccurs="0" maxOccurs="unbounded"/>
+            </xs:sequence>
+          </xs:complexType>
+        </xs:element>
+        <xs:element name="totalMontant" type="dpi:Montant"/>
+        <xs:element name="totalPartCNAM" type="dpi:Montant"/>
+        <xs:element name="certificat" type="dpi:Certificat"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- ===================================================================== -->
+  <!-- Opération 4 : comparerGaranties                                         -->
+  <!-- ===================================================================== -->
+  <xs:element name="ComparerGarantiesRequest">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="priseEnChargeA" type="dpi:CodePriseEnCharge"/>
+        <xs:element name="priseEnChargeB" type="dpi:CodePriseEnCharge"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="ComparerGarantiesResponse">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="garantieA" type="dpi:Garantie"/>
+        <xs:element name="garantieB" type="dpi:Garantie"/>
+        <xs:element name="differences">
+          <xs:complexType>
+            <xs:sequence>
+              <xs:element name="difference" type="dpi:DifferenceGarantie" minOccurs="0" maxOccurs="unbounded"/>
+            </xs:sequence>
+          </xs:complexType>
+        </xs:element>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- ===================================================================== -->
+  <!-- Détail des SOAP Faults                                                   -->
+  <!-- ===================================================================== -->
+  <xs:element name="ErreurMetier">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="code" type="dpi:CodeErreur"/>
+        <xs:element name="message" type="xs:string"/>
+        <!-- Renseigné pour DROITS_FERMES : FERMES ou SUSPENDUS -->
+        <xs:element name="statutDroits" type="dpi:StatutDroits" minOccurs="0"/>
+        <xs:element name="identifiantPatient" type="xs:string" minOccurs="0"/>
+        <xs:element name="codeActe" type="xs:string" minOccurs="0"/>
+        <xs:element name="horodatage" type="xs:dateTime"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+</xs:schema>

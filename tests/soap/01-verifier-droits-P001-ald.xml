@@ -1,0 +1,15 @@
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"
+                  xmlns:dpi="http://smart-healthcare.local/dpi/v1">
+  <soapenv:Header>
+    <dpi:Correlation>
+      <dpi:correlationId>DEMO-WF-A-001</dpi:correlationId>
+      <dpi:emetteur>postman-demo</dpi:emetteur>
+    </dpi:Correlation>
+  </soapenv:Header>
+  <soapenv:Body>
+    <dpi:VerifierDroitsCNAMRequest>
+      <dpi:identifiantPatient>P001</dpi:identifiantPatient>
+      <dpi:codeActe>TS-SMUR</dpi:codeActe>
+    </dpi:VerifierDroitsCNAMRequest>
+  </soapenv:Body>
+</soapenv:Envelope>

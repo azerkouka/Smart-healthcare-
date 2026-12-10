@@ -1,0 +1,15 @@
+**/.venv
+**/venv
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/node_modules
+**/dist
+**/target
+**/.idea
+**/.vscode
+.git
+.env
+# Stubs générés localement : ils sont régénérés dans l'image
+services/telemetrie-grpc/app/pb/telemetrie_pb2*
+services/orchestrateur/app/pb/telemetrie_pb2*

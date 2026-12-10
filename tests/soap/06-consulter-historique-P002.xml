@@ -1,0 +1,11 @@
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"
+                  xmlns:dpi="http://smart-healthcare.local/dpi/v1">
+  <soapenv:Header></soapenv:Header>
+  <soapenv:Body>
+    <dpi:ConsulterHistoriqueRequest>
+      <dpi:identifiantPatient>P002</dpi:identifiantPatient>
+      <dpi:dateDebut>2025-01-01</dpi:dateDebut>
+      <dpi:dateFin>2027-12-31</dpi:dateFin>
+    </dpi:ConsulterHistoriqueRequest>
+  </soapenv:Body>
+</soapenv:Envelope>

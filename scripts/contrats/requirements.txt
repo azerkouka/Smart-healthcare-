@@ -1,0 +1,4 @@
+grpcio-tools==1.85.4
+lxml==6.1.3
+PyYAML==6.0.4
+openapi-spec-validator==0.9.0

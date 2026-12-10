@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Service 1 — WSDL 1.1 statique (contract-first), style document/literal.
+  Servi tel quel par Spring-WS (SimpleWsdl11Definition) à l'adresse
+  /soap/dpi.wsdl ; les types sont importés depuis dpi-cnam.xsd.
+-->
+<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"
+                  xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"
+                  xmlns:xs="http://www.w3.org/2001/XMLSchema"
+                  xmlns:dpi="http://smart-healthcare.local/dpi/v1"
+                  xmlns:tns="http://smart-healthcare.local/dpi/v1/wsdl"
+                  targetNamespace="http://smart-healthcare.local/dpi/v1/wsdl"
+                  name="DossierPatientCNAM">
+
+  <wsdl:documentation>
+    Dossier Patient Informatisé et facturation assurance (interface CNAM simulée).
+    Erreurs métier renvoyées sous forme de SOAP Fault avec un détail dpi:ErreurMetier.
+  </wsdl:documentation>
+
+  <wsdl:types>
+    <xs:schema targetNamespace="http://smart-healthcare.local/dpi/v1/wsdl">
+      <xs:import namespace="http://smart-healthcare.local/dpi/v1" schemaLocation="dpi-cnam.xsd"/>
+    </xs:schema>
+  </wsdl:types>
+
+  <!-- Messages -->
+  <wsdl:message name="Correlation">
+    <wsdl:part name="correlation" element="dpi:Correlation"/>
+  </wsdl:message>
+  <wsdl:message name="ErreurMetier">
+    <wsdl:part name="erreur" element="dpi:ErreurMetier"/>
+  </wsdl:message>
+
+  <wsdl:message name="VerifierDroitsCNAMRequest">
+    <wsdl:part name="parameters" element="dpi:VerifierDroitsCNAMRequest"/>
+  </wsdl:message>
+  <wsdl:message name="VerifierDroitsCNAMResponse">
+    <wsdl:part name="parameters" element="dpi:VerifierDroitsCNAMResponse"/>
+  </wsdl:message>
+
+  <wsdl:message name="EmettreFeuilleDeSoinsRequest">
+    <wsdl:part name="parameters" element="dpi:EmettreFeuilleDeSoinsRequest"/>
+  </wsdl:message>
+  <wsdl:message name="EmettreFeuilleDeSoinsResponse">
+    <wsdl:part name="parameters" element="dpi:EmettreFeuilleDeSoinsResponse"/>
+  </wsdl:message>
+
+  <wsdl:message name="ConsulterHistoriqueRequest">
+    <wsdl:part name="parameters" element="dpi:ConsulterHistoriqueRequest"/>
+  </wsdl:message>
+  <wsdl:message name="ConsulterHistoriqueResponse">
+    <wsdl:part name="parameters" element="dpi:ConsulterHistoriqueResponse"/>
+  </wsdl:message>
+
+  <wsdl:message name="ComparerGarantiesRequest">
+    <wsdl:part name="parameters" element="dpi:ComparerGarantiesRequest"/>
+  </wsdl:message>
+  <wsdl:message name="ComparerGarantiesResponse">
+    <wsdl:part name="parameters" element="dpi:ComparerGarantiesResponse"/>
+  </wsdl:message>
+
+  <!-- Port type -->
+  <wsdl:portType name="DossierPatientPort">
+    <wsdl:operation name="verifierDroitsCNAM">
+      <wsdl:input message="tns:VerifierDroitsCNAMRequest"/>
+      <wsdl:output message="tns:VerifierDroitsCNAMResponse"/>
+      <wsdl:fault name="ErreurMetier" message="tns:ErreurMetier"/>
+    </wsdl:operation>
+    <wsdl:operation name="emettreFeuilleDeSoins">
+      <wsdl:input message="tns:EmettreFeuilleDeSoinsRequest"/>
+      <wsdl:output message="tns:EmettreFeuilleDeSoinsResponse"/>
+      <wsdl:fault name="ErreurMetier" message="tns:ErreurMetier"/>
+    </wsdl:operation>
+    <wsdl:operation name="consulterHistorique">
+      <wsdl:input message="tns:ConsulterHistoriqueRequest"/>
+      <wsdl:output message="tns:ConsulterHistoriqueResponse"/>
+      <wsdl:fault name="ErreurMetier" message="tns:ErreurMetier"/>
+    </wsdl:operation>
+    <wsdl:operation name="comparerGaranties">
+      <wsdl:input message="tns:ComparerGarantiesRequest"/>
+      <wsdl:output message="tns:ComparerGarantiesResponse"/>
+      <wsdl:fault name="ErreurMetier" message="tns:ErreurMetier"/>
+    </wsdl:operation>
+  </wsdl:portType>
+
+  <!-- Binding SOAP 1.1 document/literal ; en-tête de corrélation optionnel -->
+  <wsdl:binding name="DossierPatientSoapBinding" type="tns:DossierPatientPort">
+    <soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/>
+
+    <wsdl:operation name="verifierDroitsCNAM">
+      <soap:operation soapAction="http://smart-healthcare.local/dpi/v1/verifierDroitsCNAM"/>
+      <wsdl:input>
+        <soap:header message="tns:Correlation" part="correlation" use="literal"/>
+        <soap:body use="literal"/>
+      </wsdl:input>
+      <wsdl:output><soap:body use="literal"/></wsdl:output>
+      <wsdl:fault name="ErreurMetier"><soap:fault name="ErreurMetier" use="literal"/></wsdl:fault>
+    </wsdl:operation>
+
+    <wsdl:operation name="emettreFeuilleDeSoins">
+      <soap:operation soapAction="http://smart-healthcare.local/dpi/v1/emettreFeuilleDeSoins"/>
+      <wsdl:input>
+        <soap:header message="tns:Correlation" part="correlation" use="literal"/>
+        <soap:body use="literal"/>
+      </wsdl:input>
+      <wsdl:output><soap:body use="literal"/></wsdl:output>
+      <wsdl:fault name="ErreurMetier"><soap:fault name="ErreurMetier" use="literal"/></wsdl:fault>
+    </wsdl:operation>
+
+    <wsdl:operation name="consulterHistorique">
+      <soap:operation soapAction="http://smart-healthcare.local/dpi/v1/consulterHistorique"/>
+      <wsdl:input>
+        <soap:header message="tns:Correlation" part="correlation" use="literal"/>
+        <soap:body use="literal"/>
+      </wsdl:input>
+      <wsdl:output><soap:body use="literal"/></wsdl:output>
+      <wsdl:fault name="ErreurMetier"><soap:fault name="ErreurMetier" use="literal"/></wsdl:fault>
+    </wsdl:operation>
+
+    <wsdl:operation name="comparerGaranties">
+      <soap:operation soapAction="http://smart-healthcare.local/dpi/v1/comparerGaranties"/>
+      <wsdl:input>
+        <soap:header message="tns:Correlation" part="correlation" use="literal"/>
+        <soap:body use="literal"/>
+      </wsdl:input>
+      <wsdl:output><soap:body use="literal"/></wsdl:output>
+      <wsdl:fault name="ErreurMetier"><soap:fault name="ErreurMetier" use="literal"/></wsdl:fault>
+    </wsdl:operation>
+  </wsdl:binding>
+
+  <wsdl:service name="DossierPatientService">
+    <wsdl:port name="DossierPatientPort" binding="tns:DossierPatientSoapBinding">
+      <!-- Adresse publique via la Gateway ; réécrite par Spring-WS si nécessaire -->
+      <soap:address location="http://localhost:8080/soap/dpi"/>
+    </wsdl:port>
+  </wsdl:service>
+</wsdl:definitions>

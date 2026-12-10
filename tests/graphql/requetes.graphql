@@ -1,0 +1,89 @@
+# =============================================================================
+# Queries GraphQL prêtes à l'emploi (service S3, tableau de bord médical)
+#
+# Mode d'emploi :
+#   1. ouvrir http://localhost:4000/graphql (Apollo Sandbox) ;
+#   2. onglet Headers → New header → Authorization = Bearer <jeton> ;
+#   3. copier UNE query ci-dessous dans « Operation », puis cliquer sur le bouton bleu.
+#
+# Jeton (PowerShell) :
+#   (Invoke-RestMethod -Method Post -Uri http://localhost:8088/auth/login -ContentType "application/json" `
+#     -Body '{"username":"dr.mejri","password":"demo1234"}').accessToken
+#
+# Toutes ces queries ont été exécutées avec succès sur la plateforme (compte dr.mejri).
+# Le schéma complet (tous les champs possibles) : contracts/graphql/dashboard.graphql
+# =============================================================================
+
+
+# 1. Fiche d'un patient : profil, service et dernières constantes
+query FichePatient {
+  patient(id: "P001") {
+    nom prenom age niveauRisque pathologies
+    service { nom }
+    dernieresConstantes { frequenceCardiaque spo2 frequenceRespiratoire temperature tensionSystolique scoreNews2 }
+  }
+}
+
+# 2. Liste de tous les patients
+query TousLesPatients {
+  patients { id nom prenom niveauRisque }
+}
+
+# 3. Patients en danger (filtre par niveau de risque)
+query PatientsEnDanger {
+  patients(filtre: { niveauRisque: [ROUGE, ORANGE] }) {
+    id nom niveauRisque
+    dernieresConstantes { scoreNews2 }
+  }
+}
+
+# 4. Recherche par nom dans un service
+query Recherche {
+  patients(filtre: { service: "CARDIO", recherche: "ben" }) { id nom service { code } }
+}
+
+# 5. Alertes non acquittées (l'« id » sert à la mutation 10)
+query AlertesATraiter {
+  alertes(nonAcquitteesSeulement: true, limite: 5) {
+    id type priorite niveauRisque message horodatage
+    patient { nom }
+  }
+}
+
+# 6. Services de l'hôpital et leurs patients
+query Services {
+  servicesHospitaliers { code nom etage capaciteLits patients { id nom } }
+}
+
+# 7. Historique de soins agrégé sur une période
+query Historique {
+  historiqueSoins(patientId: "P002", periode: { debut: "2026-01-01T00:00:00Z", fin: "2026-12-31T23:59:59Z" }) {
+    nombreAlertes scoreNews2Max nombreRendezVous
+    evenements { date categorie libelle }
+  }
+}
+
+# 8. Série de constantes, celle des courbes (données gRPC du service S4)
+query Courbe {
+  patient(id: "P001") { constantes(limite: 60) { horodatage frequenceCardiaque spo2 } }
+}
+
+# 9. Une seule requête, plusieurs services : rendez-vous (REST S2) et téléconsultations (REST S5)
+query RendezVousEtTeleconsultations {
+  patient(id: "P002") {
+    rendezVous(aVenir: true) { debut type medecinNom }
+    teleconsultations { statut decision dureeSecondes }
+    comptesRendus { date notes }
+  }
+}
+
+# 10. MUTATION : acquitter une alerte.
+#     Remplacer l'identifiant par un « id » obtenu avec la query 5 (c'est un UUID, pas « 1 »).
+mutation Acquitter {
+  acquitterAlerte(id: "COLLER-ICI-UN-ID-DE-LA-QUERY-5") { id acquittee }
+}
+
+# 11. MUTATION : ramener un patient au vert après prise en charge (historisé avec le motif)
+mutation Reevaluer {
+  mettreAJourNiveauRisque(patientId: "P005", niveau: VERT, motif: "Constantes normalisées") { id niveauRisque }
+}

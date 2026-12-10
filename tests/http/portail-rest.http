@@ -1,0 +1,135 @@
+### =============================================================================
+### Service 2 : Portail Patient et Rendez-vous (REST)
+### Extension VS Code « REST Client » ou client HTTP d'IntelliJ.
+### Documentation interactive : http://localhost:8082/docs (Swagger UI)
+### =============================================================================
+@api = {{gateway}}
+
+### -----------------------------------------------------------------------------
+### Toutes les requêtes passent par la GATEWAY, avec un jeton JWT (phase 8).
+### Port de la Gateway : 8080 par défaut (GATEWAY_PORT dans .env ; 8088 si 8080 est déjà pris).
+@gateway = http://localhost:8080
+
+### 0. Connexion : le jeton obtenu est réutilisé automatiquement par les requêtes de ce fichier
+# @name connexion
+POST {{gateway}}/auth/login
+Content-Type: application/json
+
+{ "username": "admin", "password": "demo1234" }
+
+### Santé
+GET {{api}}/health
+Authorization: Bearer {{connexion.response.body.accessToken}}
+
+### OpenAPI générée (comparée au contrat par les tests)
+GET {{api}}/openapi.json
+Authorization: Bearer {{connexion.response.body.accessToken}}
+
+### Médecins pratiquant la téléconsultation
+GET {{api}}/api/medecins?teleconsultation=true
+Authorization: Bearer {{connexion.response.body.accessToken}}
+
+### Créneaux libres d'un médecin sur une journée (pagination)
+GET {{api}}/api/creneaux?medecinId=M001&taille=5&page=1
+Authorization: Bearer {{connexion.response.body.accessToken}}
+
+### Créneaux de téléconsultation (l'urgentiste M004 est exclu)
+GET {{api}}/api/creneaux?type=TELECONSULTATION&taille=5
+Authorization: Bearer {{connexion.response.body.accessToken}}
+
+### --- Réservation : remplacer CR-000xxx par un id renvoyé ci-dessus ---
+# @name reservation
+POST {{api}}/api/rendez-vous
+Authorization: Bearer {{connexion.response.body.accessToken}}
+Content-Type: application/json
+X-Correlation-Id: demo-portail-001
+
+{
+  "patientId": "P003",
+  "creneauId": "CR-000001",
+  "type": "PRESENTIEL",
+  "motif": "Bilan diabète"
+}
+
+### Même créneau pour un autre patient → 409 creneau-indisponible (RFC 9457)
+POST {{api}}/api/rendez-vous
+Authorization: Bearer {{connexion.response.body.accessToken}}
+Content-Type: application/json
+
+{
+  "patientId": "P005",
+  "creneauId": "CR-000001",
+  "type": "PRESENTIEL"
+}
+
+### Modifier le motif
+PATCH {{api}}/api/rendez-vous/{{reservation.response.body.id}}
+Authorization: Bearer {{connexion.response.body.accessToken}}
+Content-Type: application/json
+
+{ "motif": "Bilan diabète + renouvellement" }
+
+### Annuler (204), puis 409 si on recommence
+DELETE {{api}}/api/rendez-vous/{{reservation.response.body.id}}
+Authorization: Bearer {{connexion.response.body.accessToken}}
+
+### Urgence sans créneau : premier créneau d'urgentiste dans les 2 h (ou hors planning)
+POST {{api}}/api/rendez-vous
+Authorization: Bearer {{connexion.response.body.accessToken}}
+Content-Type: application/json
+Idempotency-Key: demo-urgence-001
+
+{
+  "patientId": "P001",
+  "type": "URGENCE",
+  "motif": "Alerte télémétrie : crise cardiaque",
+  "origine": "PORTAIL"
+}
+
+### Rendez-vous d'un lot de patients (utilisé par le DataLoader GraphQL)
+GET {{api}}/api/rendez-vous?patientIds=P001,P002&aVenir=true
+Authorization: Bearer {{connexion.response.body.accessToken}}
+
+### Rendez-vous honorés (statut déduit : confirmé et terminé)
+GET {{api}}/api/rendez-vous?patientId=P001&statut=HONORE
+Authorization: Bearer {{connexion.response.body.accessToken}}
+
+### Profil
+GET {{api}}/api/patients/P001/profil
+Authorization: Bearer {{connexion.response.body.accessToken}}
+
+### Mise à jour des coordonnées
+PATCH {{api}}/api/patients/P006/profil
+Authorization: Bearer {{connexion.response.body.accessToken}}
+Content-Type: application/json
+
+{ "telephone": "+216 55 000 111", "ville": "Ariana" }
+
+### Validation : téléphone invalide → 400 avec le détail des champs
+PATCH {{api}}/api/patients/P006/profil
+Authorization: Bearer {{connexion.response.body.accessToken}}
+Content-Type: application/json
+
+{ "telephone": "abc" }
+
+### Ordonnances (les plus récentes d'abord)
+GET {{api}}/api/patients/P001/ordonnances
+Authorization: Bearer {{connexion.response.body.accessToken}}
+
+### Déclencher une ambulance (urgence vitale)
+# @name ambulance
+POST {{api}}/api/ambulances/dispatch
+Authorization: Bearer {{connexion.response.body.accessToken}}
+Content-Type: application/json
+Idempotency-Key: demo-ambulance-001
+
+{
+  "patientId": "P001",
+  "motif": "Crise cardiaque (alerte télémétrie)",
+  "priorite": "P1",
+  "workflowId": "WF-A-DEMO"
+}
+
+### Suivre la mission (statut qui évolue avec le temps)
+GET {{api}}/api/ambulances/{{ambulance.response.body.id}}
+Authorization: Bearer {{connexion.response.body.accessToken}}

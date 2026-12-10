@@ -1,0 +1,235 @@
+openapi: 3.1.0
+info:
+  title: Service 5 — Téléconsultation (API REST)
+  version: 1.0.0
+  description: |
+    Cycle de vie des téléconsultations : PLANIFIEE → EN_COURS → TERMINEE.
+
+    * PLANIFIEE → EN_COURS : automatique quand les deux participants (MEDECIN et PATIENT)
+      ont rejoint la salle Socket.IO.
+    * EN_COURS → TERMINEE : `POST /{id}/terminer` par le médecin. La durée est calculée
+      entre l'entrée en EN_COURS et la fin.
+    * Le médecin peut terminer une téléconsultation PLANIFIEE si le patient ne s'est jamais
+      connecté. La durée vaut alors 0.
+
+    La signalisation WebRTC et le flux des constantes sont décrits dans
+    `contracts/asyncapi/teleconsultation.asyncapi.yaml`.
+servers:
+  - url: http://localhost:8080
+    description: Via l'API Gateway (aucune réécriture d'URL)
+  - url: http://localhost:3000
+    description: Accès direct (développement)
+security:
+  - bearerAuth: []
+
+paths:
+  /teleconsultation/health:
+    get:
+      summary: État du service
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  statut: { type: string, enum: [UP, DEGRADED, DOWN] }
+                  service: { type: string }
+                  sourceConstantes: { type: string, enum: [grpc, simulator] }
+                  sallesActives: { type: integer }
+
+  /teleconsultation/api/teleconsultations:
+    post:
+      summary: Créer une téléconsultation (MEDECIN, ADMIN ou SYSTEME)
+      description: Crée la téléconsultation et notifie le médecin et le patient (namespace Socket.IO `/notifications`).
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          schema: { type: string, maxLength: 128 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreationTeleconsultation' }
+      responses:
+        '201':
+          description: Créée (statut PLANIFIEE)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Teleconsultation' }
+        '400': { $ref: '#/components/responses/Erreur' }
+        '403': { $ref: '#/components/responses/Erreur' }
+    get:
+      summary: Lister les téléconsultations
+      description: Un PATIENT ne voit que les siennes ; un MEDECIN, celles qui lui sont attribuées.
+      parameters:
+        - { name: patientId, in: query, schema: { type: string } }
+        - { name: patientIds, in: query, description: 'Lot CSV (DataLoader GraphQL)', schema: { type: string } }
+        - { name: medecinId, in: query, schema: { type: string } }
+        - { name: statut, in: query, schema: { $ref: '#/components/schemas/StatutTeleconsultation' } }
+      responses:
+        '200':
+          description: Liste triée par date de création décroissante
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Teleconsultation' }
+
+  /teleconsultation/api/teleconsultations/{id}:
+    get:
+      summary: Consulter une téléconsultation
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Téléconsultation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Teleconsultation' }
+        '403': { $ref: '#/components/responses/Erreur' }
+        '404': { $ref: '#/components/responses/Erreur' }
+
+  /teleconsultation/api/teleconsultations/{id}/terminer:
+    post:
+      summary: Terminer une téléconsultation (MEDECIN attribué)
+      description: |
+        Passe à TERMINEE, calcule la durée, émet `call-ended` dans la salle et notifie
+        l'orchestrateur par webhook (`ORCHESTRATEUR_CALLBACK_URL`) s'il existe un `workflowId`.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FinTeleconsultation' }
+      responses:
+        '200':
+          description: Terminée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Teleconsultation' }
+        '400': { $ref: '#/components/responses/Erreur' }
+        '403': { $ref: '#/components/responses/Erreur' }
+        '404': { $ref: '#/components/responses/Erreur' }
+        '409':
+          description: Déjà TERMINEE
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Probleme' }
+
+  /teleconsultation/api/teleconsultations/{id}/brouillon-compte-rendu:
+    post:
+      summary: Générer un brouillon de compte rendu (IA locale), à relire et valider par le médecin
+      description: |
+        Un modèle de langage **local** (Ollama) structure les notes rapides du médecin et les
+        constantes relevées pendant l'appel en compte rendu : motif, constatations, conduite à tenir.
+        * Les données ne quittent jamais la plateforme.
+        * Le brouillon n'est **jamais** enregistré automatiquement, et l'IA ne choisit **pas** la décision
+          (RAS / CONSULTATION_PRESENTIELLE / AMBULANCE) : c'est le rôle du médecin, via `/terminer`.
+        * Si le modèle est indisponible ou trop lent, un brouillon est produit par un modèle de texte
+          (`source = MODELE_TEXTE`) : la fonction reste disponible.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DemandeBrouillon' }
+      responses:
+        '200':
+          description: Brouillon proposé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BrouillonCompteRendu' }
+        '400': { $ref: '#/components/responses/Erreur' }
+        '404': { $ref: '#/components/responses/Erreur' }
+        '409':
+          description: Téléconsultation pas encore commencée
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Probleme' }
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  responses:
+    Erreur:
+      description: Erreur (RFC 9457)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Probleme' }
+  schemas:
+    Probleme:
+      type: object
+      required: [title, status]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        correlationId: { type: string }
+    StatutTeleconsultation:
+      type: string
+      enum: [PLANIFIEE, EN_COURS, TERMINEE]
+    Decision:
+      type: string
+      enum: [RAS, CONSULTATION_PRESENTIELLE, AMBULANCE]
+    CreationTeleconsultation:
+      type: object
+      required: [patientId, medecinId, motif]
+      properties:
+        patientId: { type: string, pattern: '^P[0-9]{3,6}$' }
+        medecinId: { type: string, pattern: '^M[0-9]{3,6}$' }
+        rdvId: { type: string }
+        motif: { type: string, minLength: 3, maxLength: 500 }
+        workflowId: { type: string }
+    FinTeleconsultation:
+      type: object
+      required: [decision]
+      properties:
+        notes: { type: string, maxLength: 5000 }
+        decision: { $ref: '#/components/schemas/Decision' }
+        notesAssisteesIa:
+          type: boolean
+          default: false
+          description: Vrai si les notes finales proviennent d'un brouillon IA relu par le médecin (traçabilité)
+    DemandeBrouillon:
+      type: object
+      required: [notes]
+      properties:
+        notes: { type: string, minLength: 3, maxLength: 5000, description: 'Notes rapides du médecin' }
+    BrouillonCompteRendu:
+      type: object
+      required: [teleconsultationId, motif, constatations, conduiteATenir, source, avertissement, dureeMs]
+      properties:
+        teleconsultationId: { type: string }
+        motif: { type: string }
+        constatations: { type: string }
+        conduiteATenir: { type: string }
+        source: { type: string, enum: [IA_LOCALE, MODELE_TEXTE] }
+        modele: { type: string, description: 'Modèle utilisé (absent pour MODELE_TEXTE)', example: 'qwen2.5:3b' }
+        avertissement: { type: string }
+        dureeMs: { type: integer }
+    Teleconsultation:
+      type: object
+      required: [id, patientId, medecinId, motif, statut, creeLe, lienPatient, lienMedecin]
+      properties:
+        id: { type: string, example: TLC-000012 }
+        patientId: { type: string }
+        medecinId: { type: string }
+        rdvId: { type: string }
+        motif: { type: string }
+        statut: { $ref: '#/components/schemas/StatutTeleconsultation' }
+        creeLe: { type: string, format: date-time }
+        debut: { type: string, format: date-time, description: 'Passage en EN_COURS' }
+        fin: { type: string, format: date-time }
+        dureeSecondes: { type: integer }
+        notes: { type: string }
+        decision: { $ref: '#/components/schemas/Decision' }
+        notesAssisteesIa: { type: boolean }
+        workflowId: { type: string }
+        lienPatient: { type: string, example: 'http://localhost:8080/patient/teleconsultations/TLC-000012' }
+        lienMedecin: { type: string, example: 'http://localhost:8080/medecin/teleconsultations/TLC-000012' }

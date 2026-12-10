@@ -1,0 +1,10 @@
+# Service 2 : Portail Patient et Rendez-vous (REST)
+fastapi==0.165.0
+uvicorn[standard]==0.54.0
+sqlalchemy==2.1.9
+psycopg[binary]==3.3.9
+pydantic==2.14.4
+# Fuseaux horaires IANA (indispensable sous Windows, inoffensif ailleurs)
+tzdata
+# Vérification des jetons JWT
+PyJWT==2.15.1

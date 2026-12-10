@@ -1,0 +1,86 @@
+### =============================================================================
+### Service 1 : DPI et facturation CNAM (SOAP)
+### Utilisable avec l'extension VS Code « REST Client » ou le client HTTP d'IntelliJ.
+### Les enveloppes SOAP sont dans tests/soap/*.xml (également utilisables avec SoapUI ou curl).
+### =============================================================================
+@soap = {{gateway}}
+
+### -----------------------------------------------------------------------------
+### Toutes les requêtes passent par la GATEWAY, avec un jeton JWT (phase 8).
+### Port de la Gateway : 8080 par défaut (GATEWAY_PORT dans .env ; 8088 si 8080 est déjà pris).
+@gateway = http://localhost:8080
+
+### 0. Connexion : le jeton obtenu est réutilisé automatiquement par les requêtes de ce fichier
+# @name connexion
+POST {{gateway}}/auth/login
+Content-Type: application/json
+
+{ "username": "dr.mejri", "password": "demo1234" }
+
+### WSDL (contrat statique servi tel quel ; l'adresse est réécrite selon l'URL d'appel)
+GET {{soap}}/soap/dpi.wsdl
+Authorization: Bearer {{connexion.response.body.accessToken}}
+
+### XSD importé par le WSDL
+GET {{soap}}/soap/dpi-cnam.xsd
+Authorization: Bearer {{connexion.response.body.accessToken}}
+
+### Santé
+GET {{soap}}/health
+Authorization: Bearer {{connexion.response.body.accessToken}}
+
+### 1. verifierDroitsCNAM : P001 en ALD → 100 % (avec en-tête de corrélation)
+POST {{soap}}/soap/dpi
+Authorization: Bearer {{connexion.response.body.accessToken}}
+Content-Type: text/xml; charset=utf-8
+
+< ../soap/01-verifier-droits-P001-ald.xml
+
+### 2. verifierDroitsCNAM : P004 plafond presque atteint (41,400 TND restants)
+POST {{soap}}/soap/dpi
+Authorization: Bearer {{connexion.response.body.accessToken}}
+Content-Type: text/xml; charset=utf-8
+
+< ../soap/02-verifier-droits-P004-plafond.xml
+
+### 3. SOAP Fault DROITS_FERMES (P003)
+POST {{soap}}/soap/dpi
+Authorization: Bearer {{connexion.response.body.accessToken}}
+Content-Type: text/xml; charset=utf-8
+
+< ../soap/03-fault-droits-fermes-P003.xml
+
+### 4. SOAP Fault ACTE_NON_COUVERT (téléconsultation en filière remboursement, P005)
+POST {{soap}}/soap/dpi
+Authorization: Bearer {{connexion.response.body.accessToken}}
+Content-Type: text/xml; charset=utf-8
+
+< ../soap/04-fault-acte-non-couvert-P005.xml
+
+### 5. emettreFeuilleDeSoins (idempotente : rejouer renvoie la même feuille)
+POST {{soap}}/soap/dpi
+Authorization: Bearer {{connexion.response.body.accessToken}}
+Content-Type: text/xml; charset=utf-8
+
+< ../soap/05-emettre-feuille-P006.xml
+
+### 6. consulterHistorique certifié (P002)
+POST {{soap}}/soap/dpi
+Authorization: Bearer {{connexion.response.body.accessToken}}
+Content-Type: text/xml; charset=utf-8
+
+< ../soap/06-consulter-historique-P002.xml
+
+### 7. comparerGaranties : filière publique vs privée
+POST {{soap}}/soap/dpi
+Authorization: Bearer {{connexion.response.body.accessToken}}
+Content-Type: text/xml; charset=utf-8
+
+< ../soap/07-comparer-garanties-PUB-PRIV.xml
+
+### 8. SOAP Fault REQUETE_INVALIDE : identifiant rejeté par le pattern du XSD
+POST {{soap}}/soap/dpi
+Authorization: Bearer {{connexion.response.body.accessToken}}
+Content-Type: text/xml; charset=utf-8
+
+< ../soap/08-fault-requete-invalide-xsd.xml

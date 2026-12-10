@@ -1,0 +1,11 @@
+# Profil de test : H2 en mémoire en mode PostgreSQL. Les mêmes migrations Flyway
+# créent le schéma, et les mêmes données de démo sont générées au démarrage.
+spring:
+  datasource:
+    url: jdbc:h2:mem:dpi;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1
+    username: sa
+    password: ""
+logging:
+  structured:
+    format:
+      console: logstash

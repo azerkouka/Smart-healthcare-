@@ -1,0 +1,62 @@
+### =============================================================================
+### Orchestrateur : workflows A et B (mode codé). Swagger : http://localhost:8000/orchestrator/docs
+### Le déclenchement normal passe par le capteur (voir les deux premières requêtes) : aucune action manuelle.
+### =============================================================================
+@orch = {{gateway}}/orchestrator
+
+### -----------------------------------------------------------------------------
+### Toutes les requêtes passent par la GATEWAY, avec un jeton JWT (phase 8).
+### Port de la Gateway : 8080 par défaut (GATEWAY_PORT dans .env ; 8088 si 8080 est déjà pris).
+@gateway = http://localhost:8080
+
+### 0. Connexion : le jeton obtenu est réutilisé automatiquement par les requêtes de ce fichier
+# @name connexion
+POST {{gateway}}/auth/login
+Content-Type: application/json
+
+{ "username": "dr.mejri", "password": "demo1234" }
+
+### Workflow A, déclencheur réel : crise cardiaque injectée dans le capteur de P001
+POST http://localhost:8090/scenarios
+Content-Type: application/json
+
+{ "patientId": "P001", "scenario": "crise_cardiaque" }
+
+### Workflow B, déclencheur réel : désaturation stabilisée à 92 % (alerte ORANGE) pour P002
+POST http://localhost:8090/scenarios
+Content-Type: application/json
+
+{ "patientId": "P002", "scenario": "desaturation", "spo2Cible": 92 }
+
+### Remettre tous les patients en scénario normal
+POST http://localhost:8090/scenarios/reinitialiser
+
+### Workflows (les plus récents d'abord), avec leurs étapes
+GET {{orch}}/workflows?limite=5
+Authorization: Bearer {{connexion.response.body.accessToken}}
+
+### Workflows d'un patient
+GET {{orch}}/workflows?patientId=P001
+Authorization: Bearer {{connexion.response.body.accessToken}}
+
+### Déclenchement manuel (démonstration) : workflow A pour une chute de P007
+POST {{orch}}/workflows
+Authorization: Bearer {{connexion.response.body.accessToken}}
+Content-Type: application/json
+
+{ "type": "A", "patientId": "P007", "typeAlerte": "CHUTE", "message": "Chute détectée (démonstration)" }
+
+### Déclenchement manuel : workflow B pour P005 (téléconsultation non couverte → réorientation)
+POST {{orch}}/workflows
+Authorization: Bearer {{connexion.response.body.accessToken}}
+Content-Type: application/json
+
+{ "type": "B", "patientId": "P005" }
+
+### Santé agrégée de toute la plateforme
+GET {{orch}}/sante
+Authorization: Bearer {{connexion.response.body.accessToken}}
+
+### Santé de l'orchestrateur (écoute des alertes gRPC)
+GET {{orch}}/health
+Authorization: Bearer {{connexion.response.body.accessToken}}

@@ -1,0 +1,310 @@
+# =============================================================================
+# Service 3 : Tableau de Bord Médical & Consolidation (GraphQL), schéma v1.
+#
+# Le service possède sa propre base (patients côté clinique, alertes, traitements,
+# comptes rendus, services hospitaliers) et consolide à la demande :
+#   - les constantes vitales  → Service 4 (gRPC, ObtenirDernieresMesures / ObtenirHistorique)
+#   - les rendez-vous         → Service 2 (REST)
+#   - les téléconsultations   → Service 5 (REST)
+# Chaque source externe passe par un DataLoader (regroupement par lot + cache par requête).
+# =============================================================================
+
+"Instant ISO 8601 en UTC, ex. 2026-11-24T10:30:00.000Z"
+scalar DateTime
+
+# =============================================================================
+# Énumérations
+# =============================================================================
+enum NiveauRisque {
+  VERT
+  ORANGE
+  ROUGE
+  INCONNU
+}
+
+enum TypeAlerte {
+  SCORE_NEWS2_ELEVE
+  CRISE_CARDIAQUE
+  DETRESSE_RESPIRATOIRE
+  CHUTE
+  "Alerte saisie manuellement par un soignant"
+  MANUELLE
+}
+
+enum PrioriteAlerte {
+  MOYENNE
+  HAUTE
+  CRITIQUE
+}
+
+enum Conscience {
+  ALERTE
+  CONFUSION_NOUVELLE
+  REPONSE_VOIX
+  REPONSE_DOULEUR
+  AUCUNE_REPONSE
+  INCONNUE
+}
+
+enum TypeRendezVous {
+  PRESENTIEL
+  TELECONSULTATION
+  URGENCE
+}
+
+enum StatutRendezVous {
+  CONFIRME
+  ANNULE
+  HONORE
+}
+
+enum StatutTeleconsultation {
+  PLANIFIEE
+  EN_COURS
+  TERMINEE
+}
+
+enum DecisionTeleconsultation {
+  RAS
+  CONSULTATION_PRESENTIELLE
+  AMBULANCE
+}
+
+enum CategorieEvenement {
+  ALERTE
+  RENDEZ_VOUS
+  TELECONSULTATION
+  COMPTE_RENDU
+  TRAITEMENT
+}
+
+# =============================================================================
+# Types
+# =============================================================================
+type ServiceHospitalier {
+  id: ID!
+  "Code court, ex. CARDIO, PNEUMO, GERIATRIE, URGENCES"
+  code: String!
+  nom: String!
+  etage: Int
+  capaciteLits: Int!
+  patients(niveauRisque: NiveauRisque): [Patient!]!
+}
+
+type Patient {
+  "Identifiant unique patient partagé par la plateforme (ex. P001)"
+  id: ID!
+  nom: String!
+  prenom: String!
+  dateNaissance: String!
+  age: Int!
+  sexe: String!
+  service: ServiceHospitalier
+  pathologies: [String!]!
+  niveauRisque: NiveauRisque!
+  medecinReferentId: String
+  "Source : Service 4 (gRPC)"
+  dernieresConstantes: ConstantesVitales
+  "Source : Service 4 (gRPC) — série pour les courbes"
+  constantes(depuis: DateTime, limite: Int = 120): [ConstantesVitales!]!
+  alertesRecentes(limite: Int = 5): [Alerte!]!
+  traitementEnCours: [Traitement!]!
+  traitements: [Traitement!]!
+  "Source : Service 2 (REST)"
+  rendezVous(aVenir: Boolean = true): [RendezVous!]!
+  "Source : Service 5 (REST)"
+  teleconsultations: [Teleconsultation!]!
+  comptesRendus: [CompteRendu!]!
+}
+
+type ConstantesVitales {
+  horodatage: DateTime!
+  frequenceCardiaque: Int!
+  spo2: Int!
+  frequenceRespiratoire: Int!
+  temperature: Float!
+  tensionSystolique: Int!
+  tensionDiastolique: Int!
+  oxygeneSupplementaire: Boolean!
+  conscience: Conscience!
+  scoreNews2: Int!
+  niveauRisque: NiveauRisque!
+}
+
+"Fiche d'intervention enrichie par l'orchestrateur (workflow A)"
+type FicheIntervention {
+  ambulanceId: String
+  statutAmbulance: String
+  delaiEstimeMinutes: Int
+  rendezVousUrgenceId: String
+  droitsCNAMOuverts: Boolean
+  tauxRemboursement: Float
+  affectionsLongueDuree: [String!]!
+  derniersActes: [String!]!
+  numeroFeuilleDeSoins: String
+}
+
+type Alerte {
+  id: ID!
+  patient: Patient!
+  type: TypeAlerte!
+  priorite: PrioriteAlerte!
+  niveauRisque: NiveauRisque!
+  scoreNews2: Int
+  message: String!
+  "Origine : TELEMETRIE, ORCHESTRATEUR ou MANUELLE"
+  source: String!
+  horodatage: DateTime!
+  acquittee: Boolean!
+  workflowId: String
+  ficheIntervention: FicheIntervention
+}
+
+type Traitement {
+  id: ID!
+  medicament: String!
+  posologie: String!
+  dateDebut: String!
+  dateFin: String
+  actif: Boolean!
+  prescripteurId: String
+}
+
+type RendezVous {
+  id: ID!
+  debut: DateTime!
+  fin: DateTime!
+  type: TypeRendezVous!
+  statut: StatutRendezVous!
+  motif: String
+  medecinId: String!
+  medecinNom: String
+  specialite: String
+}
+
+type Teleconsultation {
+  id: ID!
+  statut: StatutTeleconsultation!
+  motif: String!
+  medecinId: String!
+  rendezVousId: String
+  debut: DateTime
+  fin: DateTime
+  dureeSecondes: Int
+  decision: DecisionTeleconsultation
+}
+
+type CompteRendu {
+  id: ID!
+  patient: Patient!
+  teleconsultationId: String
+  auteurId: String!
+  notes: String!
+  decision: DecisionTeleconsultation
+  dureeSecondes: Int
+  date: DateTime!
+}
+
+type EvenementSoin {
+  date: DateTime!
+  categorie: CategorieEvenement!
+  libelle: String!
+  referenceId: String
+}
+
+type CompteurParType {
+  type: TypeAlerte!
+  nombre: Int!
+}
+
+"Agrégation calculée à la demande sur une période"
+type HistoriqueSoins {
+  patient: Patient!
+  debut: DateTime!
+  fin: DateTime!
+  nombreAlertes: Int!
+  alertesParType: [CompteurParType!]!
+  scoreNews2Moyen: Float
+  scoreNews2Max: Int
+  nombreRendezVous: Int!
+  nombreTeleconsultations: Int!
+  comptesRendus: [CompteRendu!]!
+  traitements: [Traitement!]!
+  "Chronologie fusionnée de toutes les sources, du plus récent au plus ancien"
+  evenements: [EvenementSoin!]!
+}
+
+# =============================================================================
+# Entrées
+# =============================================================================
+input FiltrePatients {
+  "Code du service hospitalier (ex. CARDIO)"
+  service: String
+  "Recherche partielle, insensible à la casse"
+  pathologie: String
+  niveauRisque: [NiveauRisque!]
+  "Recherche sur nom / prénom / identifiant"
+  recherche: String
+}
+
+input PeriodeInput {
+  debut: DateTime!
+  fin: DateTime!
+}
+
+input FicheInterventionInput {
+  ambulanceId: String
+  statutAmbulance: String
+  delaiEstimeMinutes: Int
+  rendezVousUrgenceId: String
+  droitsCNAMOuverts: Boolean
+  tauxRemboursement: Float
+  affectionsLongueDuree: [String!]
+  derniersActes: [String!]
+  numeroFeuilleDeSoins: String
+}
+
+input AjouterAlerteInput {
+  patientId: ID!
+  type: TypeAlerte!
+  priorite: PrioriteAlerte!
+  niveauRisque: NiveauRisque!
+  scoreNews2: Int
+  message: String!
+  source: String = "MANUELLE"
+  workflowId: String
+  ficheIntervention: FicheInterventionInput
+}
+
+input AjouterCompteRenduInput {
+  patientId: ID!
+  teleconsultationId: String
+  notes: String!
+  decision: DecisionTeleconsultation
+  dureeSecondes: Int
+}
+
+# =============================================================================
+# Opérations
+# =============================================================================
+type Query {
+  "Fiche complète en une seule requête (profil, constantes, alertes, traitement, téléconsultations)"
+  patient(id: ID!): Patient
+  "Liste filtrable — MEDECIN / ADMIN uniquement"
+  patients(filtre: FiltrePatients, limite: Int = 50, decalage: Int = 0): [Patient!]!
+  historiqueSoins(patientId: ID!, periode: PeriodeInput!): HistoriqueSoins!
+  servicesHospitaliers: [ServiceHospitalier!]!
+  alertes(nonAcquitteesSeulement: Boolean = false, limite: Int = 50): [Alerte!]!
+}
+
+type Mutation {
+  ajouterAlerte(input: AjouterAlerteInput!): Alerte!
+  ajouterCompteRendu(input: AjouterCompteRenduInput!): CompteRendu!
+  mettreAJourNiveauRisque(patientId: ID!, niveau: NiveauRisque!, motif: String): Patient!
+  acquitterAlerte(id: ID!): Alerte!
+}
+
+type Subscription {
+  "Poussée temps réel (graphql-ws) à chaque alerte enregistrée"
+  nouvelleAlerte(niveauMinimum: NiveauRisque = ORANGE, service: String): Alerte!
+}

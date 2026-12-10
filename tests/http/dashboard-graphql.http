@@ -1,0 +1,127 @@
+### =============================================================================
+### Service 3 : Tableau de bord médical (GraphQL)
+### Extension VS Code « REST Client », ou Apollo Sandbox sur http://localhost:4000/graphql
+### Chaque réponse contient extensions.appelsSources (preuve du regroupement DataLoader).
+### Les subscriptions (WebSocket) se testent dans Apollo Sandbox, voir le README du service.
+### =============================================================================
+@gql = {{gateway}}/graphql
+
+### -----------------------------------------------------------------------------
+### Toutes les requêtes passent par la GATEWAY, avec un jeton JWT (phase 8).
+### Port de la Gateway : 8080 par défaut (GATEWAY_PORT dans .env ; 8088 si 8080 est déjà pris).
+@gateway = http://localhost:8080
+
+### 0. Connexion : le jeton obtenu est réutilisé automatiquement par les requêtes de ce fichier
+# @name connexion
+POST {{gateway}}/auth/login
+Content-Type: application/json
+
+{ "username": "dr.mejri", "password": "demo1234" }
+
+### 1. Fiche patient complète en UNE requête (base locale + gRPC S4 + REST S2 + REST S5)
+POST {{gql}}
+Authorization: Bearer {{connexion.response.body.accessToken}}
+Content-Type: application/json
+X-REQUEST-TYPE: GraphQL
+X-Correlation-Id: demo-dashboard-001
+
+query FichePatient($id: ID!) {
+  patient(id: $id) {
+    id nom prenom age sexe niveauRisque pathologies
+    service { code nom }
+    dernieresConstantes { horodatage frequenceCardiaque spo2 frequenceRespiratoire temperature tensionSystolique scoreNews2 niveauRisque }
+    alertesRecentes(limite: 5) { type priorite niveauRisque message horodatage acquittee }
+    traitementEnCours { medicament posologie dateDebut dateFin }
+    rendezVous(aVenir: true) { debut type statut medecinNom }
+    teleconsultations { statut decision dureeSecondes }
+    comptesRendus { date decision notes }
+  }
+}
+
+{ "id": "P001" }
+
+### 2. Tableau de bord : liste filtrée, les plus à risque d'abord (N+1 évité : voir extensions)
+POST {{gql}}
+Authorization: Bearer {{connexion.response.body.accessToken}}
+Content-Type: application/json
+X-REQUEST-TYPE: GraphQL
+
+query Tableau($filtre: FiltrePatients) {
+  patients(filtre: $filtre, limite: 20) {
+    id nom prenom niveauRisque service { code }
+    dernieresConstantes { scoreNews2 niveauRisque }
+    alertesRecentes(limite: 1) { type horodatage }
+    rendezVous(aVenir: true) { debut }
+  }
+}
+
+{ "filtre": { "niveauRisque": ["ROUGE", "ORANGE", "VERT"] } }
+
+### 3. Filtres combinés : service + pathologie
+POST {{gql}}
+Authorization: Bearer {{connexion.response.body.accessToken}}
+Content-Type: application/json
+X-REQUEST-TYPE: GraphQL
+
+{ patients(filtre: { service: "PNEUMO", pathologie: "bpco" }) { id nom pathologies } }
+
+### 4. Historique de soins agrégé sur une période
+POST {{gql}}
+Authorization: Bearer {{connexion.response.body.accessToken}}
+Content-Type: application/json
+X-REQUEST-TYPE: GraphQL
+
+query Historique($p: PeriodeInput!) {
+  historiqueSoins(patientId: "P002", periode: $p) {
+    nombreAlertes alertesParType { type nombre } scoreNews2Moyen scoreNews2Max
+    nombreRendezVous nombreTeleconsultations
+    evenements { date categorie libelle }
+  }
+}
+
+{ "p": { "debut": "2026-09-01T00:00:00Z", "fin": "2026-12-31T00:00:00Z" } }
+
+### 5. Mutation ajouterAlerte (ce que fait l'orchestrateur dans le workflow A)
+POST {{gql}}
+Authorization: Bearer {{connexion.response.body.accessToken}}
+Content-Type: application/json
+X-REQUEST-TYPE: GraphQL
+
+mutation {
+  ajouterAlerte(input: {
+    patientId: "P001", type: CRISE_CARDIAQUE, priorite: CRITIQUE, niveauRisque: ROUGE, scoreNews2: 12,
+    message: "FC 165 bpm, TAS 82 mmHg", source: "ORCHESTRATEUR", workflowId: "WF-A-DEMO",
+    ficheIntervention: { ambulanceId: "AMB-000001", statutAmbulance: "ENGAGEE", delaiEstimeMinutes: 8,
+      droitsCNAMOuverts: true, tauxRemboursement: 100, affectionsLongueDuree: ["ALD-05 Cardiopathie ischémique"] }
+  }) { id horodatage patient { id niveauRisque } ficheIntervention { ambulanceId tauxRemboursement } }
+}
+
+### 6. Mutation ajouterCompteRendu (fin de téléconsultation, workflow B)
+POST {{gql}}
+Authorization: Bearer {{connexion.response.body.accessToken}}
+Content-Type: application/json
+X-REQUEST-TYPE: GraphQL
+
+mutation {
+  ajouterCompteRendu(input: { patientId: "P002", notes: "Désaturation modérée, pas de signe de gravité.",
+    decision: CONSULTATION_PRESENTIELLE, dureeSecondes: 600 }) { id date decision }
+}
+
+### 7. Alertes non acquittées, puis acquittement (remplacer l'id)
+POST {{gql}}
+Authorization: Bearer {{connexion.response.body.accessToken}}
+Content-Type: application/json
+X-REQUEST-TYPE: GraphQL
+
+{ alertes(nonAcquitteesSeulement: true, limite: 10) { id type niveauRisque patient { id nom } } }
+
+### 8. Ramener un patient au vert après prise en charge
+POST {{gql}}
+Authorization: Bearer {{connexion.response.body.accessToken}}
+Content-Type: application/json
+X-REQUEST-TYPE: GraphQL
+
+mutation { mettreAJourNiveauRisque(patientId: "P001", niveau: VERT, motif: "Prise en charge terminée") { id niveauRisque } }
+
+### 9. Santé et état des disjoncteurs des sources
+GET http://localhost:4000/health

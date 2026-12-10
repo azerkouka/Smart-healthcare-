@@ -1,0 +1,62 @@
+# Service 1 : DPI et facturation CNAM (SOAP)
+server:
+  port: ${PORT:8081}
+  shutdown: graceful
+
+spring:
+  application:
+    name: dpi-soap
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/dpi_db}
+    username: ${DB_USER:dpi_user}
+    password: ${DB_PASSWORD:dpi_pwd}
+  jpa:
+    open-in-view: false
+    # Le schéma appartient à Flyway (migrations versionnées), jamais à Hibernate
+    hibernate:
+      ddl-auto: none
+    properties:
+      hibernate.jdbc.time_zone: UTC
+  flyway:
+    enabled: true
+  webservices:
+    # MessageDispatcherServlet monté sur /soap/* : POST /soap/dpi, GET /soap/dpi.wsdl, GET /soap/dpi-cnam.xsd
+    path: /soap
+    servlet:
+      init:
+        # L'adresse et l'import du XSD dans le WSDL sont réécrits selon l'URL d'appel
+        # (accès direct :8081 ou via la Gateway :8080)
+        transformWsdlLocations: true
+        transformSchemaLocations: true
+
+# Supervision : GET /health
+management:
+  endpoints:
+    web:
+      base-path: /
+      exposure:
+        include: health,info
+      path-mapping:
+        health: health
+      discovery:
+        enabled: false
+  endpoint:
+    health:
+      show-details: always
+
+# Logs JSON (une ligne par événement, correlationId inclus via le MDC)
+logging:
+  structured:
+    format:
+      console: ${LOG_FORMAT:logstash}
+  level:
+    root: INFO
+    org.springframework.ws.server.MessageTracing: ${SOAP_TRACE:INFO}
+
+dpi:
+  fuseau-horaire: Africa/Tunis
+  securite:
+    # Secret JWT partagé avec le service d'authentification ; vide = authentification désactivée
+    jwt-secret: ${JWT_SECRET:}
+  demo:
+    donnees: ${DEMO_DONNEES:true}

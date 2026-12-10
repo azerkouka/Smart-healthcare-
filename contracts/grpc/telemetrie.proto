@@ -1,0 +1,155 @@
+// =============================================================================
+// Service 4 — Télémétrie Médicale & Alerte Urgence Temps Réel (gRPC)
+// Contrat de référence (source unique de vérité) partagé par :
+//   - le serveur de télémétrie (Python / grpcio)
+//   - le capteur IoT virtuel (Python, client streaming)
+//   - l'orchestrateur (Python, abonné à SurveillerAlertes / SuivreConstantes)
+//   - le service de téléconsultation (Node.js, abonné à SuivreConstantes)
+//   - le tableau de bord GraphQL (Node.js, appels unaires de consolidation)
+// =============================================================================
+syntax = "proto3";
+
+package smarthealthcare.telemetrie.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// -----------------------------------------------------------------------------
+// Service
+// -----------------------------------------------------------------------------
+service TelemetrieMedicale {
+  // Client streaming : un capteur pousse un flux continu de mesures (plusieurs
+  // patients possibles) ; le serveur répond par un accusé unique à la fermeture.
+  rpc EnvoyerMesures(stream Mesure) returns (Accuse);
+
+  // Server streaming : suivi en direct des constantes d'un patient
+  // (centrale de surveillance, salle de téléconsultation, courbes du dashboard).
+  rpc SuivreConstantes(PatientId) returns (stream Mesure);
+
+  // Server streaming : flux continu des alertes prioritaires, filtrable.
+  // L'orchestrateur s'y abonne pour déclencher les workflows A et B.
+  rpc SurveillerAlertes(Filtre) returns (stream Alerte);
+
+  // Unaire : dernières mesures connues pour un lot de patients.
+  // Utilisé par le DataLoader du service GraphQL (évite le problème N+1).
+  rpc ObtenirDernieresMesures(ListePatients) returns (DernieresMesures);
+
+  // Unaire : historique des mesures sur une période (courbes, agrégations).
+  rpc ObtenirHistorique(RequeteHistorique) returns (HistoriqueMesures);
+}
+
+// -----------------------------------------------------------------------------
+// Énumérations (préfixées : en proto3 les valeurs d'enum partagent la portée du
+// package, le préfixe évite les collisions — convention Google API).
+// -----------------------------------------------------------------------------
+enum NiveauRisque {
+  NIVEAU_RISQUE_INCONNU = 0;
+  NIVEAU_RISQUE_VERT = 1;    // NEWS2 0–4
+  NIVEAU_RISQUE_ORANGE = 2;  // NEWS2 5–6
+  NIVEAU_RISQUE_ROUGE = 3;   // NEWS2 >= 7 ou seuil critique franchi
+}
+
+// Échelle ACVPU utilisée par NEWS2.
+enum Conscience {
+  CONSCIENCE_INCONNUE = 0;
+  CONSCIENCE_ALERTE = 1;               // A : patient éveillé (0 point)
+  CONSCIENCE_CONFUSION_NOUVELLE = 2;   // C : 3 points
+  CONSCIENCE_REPONSE_VOIX = 3;         // V : 3 points
+  CONSCIENCE_REPONSE_DOULEUR = 4;      // P : 3 points
+  CONSCIENCE_AUCUNE_REPONSE = 5;       // U : 3 points
+}
+
+enum TypeAlerte {
+  TYPE_ALERTE_INCONNU = 0;
+  TYPE_ALERTE_SCORE_NEWS2_ELEVE = 1;      // dégradation globale (score)
+  TYPE_ALERTE_CRISE_CARDIAQUE = 2;        // FC >= 150 ou <= 40, ou TAS <= 80 avec FC >= 130
+  TYPE_ALERTE_DETRESSE_RESPIRATOIRE = 3;  // SpO2 <= 85 ou FR >= 30
+  TYPE_ALERTE_CHUTE = 4;                  // accéléromètre : chute détectée
+}
+
+enum Priorite {
+  PRIORITE_INCONNUE = 0;
+  PRIORITE_MOYENNE = 1;   // niveau ORANGE
+  PRIORITE_HAUTE = 2;     // niveau ROUGE par score
+  PRIORITE_CRITIQUE = 3;  // seuil critique (urgence vitale)
+}
+
+// -----------------------------------------------------------------------------
+// Messages
+// -----------------------------------------------------------------------------
+message Mesure {
+  string patient_id = 1;                         // identifiant unique patient, ex. "P001"
+  string capteur_id = 2;                         // ex. "CAPTEUR-P001-01"
+  google.protobuf.Timestamp horodatage = 3;
+
+  int32 frequence_cardiaque = 4;                 // battements / min
+  int32 spo2 = 5;                                // saturation en O2, %
+  int32 frequence_respiratoire = 6;              // cycles / min
+  double temperature = 7;                        // °C
+  int32 tension_systolique = 8;                  // mmHg
+  int32 tension_diastolique = 9;                 // mmHg
+  bool oxygene_supplementaire = 10;              // patient sous O2 (2 points NEWS2)
+  Conscience conscience = 11;
+  bool chute_detectee = 12;                      // drapeau de l'accéléromètre
+  double acceleration_max_g = 13;                // pic d'accélération (g)
+
+  // Champs calculés par le serveur : ignorés en entrée, renseignés en sortie.
+  int32 score_news2 = 20;
+  NiveauRisque niveau_risque = 21;
+}
+
+message Accuse {
+  string capteur_id = 1;
+  int32 mesures_recues = 2;
+  int32 mesures_rejetees = 3;                    // mesures invalides (hors bornes physiologiques)
+  int32 alertes_declenchees = 4;
+  google.protobuf.Timestamp debut_flux = 5;
+  google.protobuf.Timestamp fin_flux = 6;
+  repeated string erreurs = 7;                   // détail des rejets (tronqué)
+}
+
+message PatientId {
+  string patient_id = 1;
+  // Si vrai, le serveur envoie immédiatement la dernière mesure connue
+  // avant les mesures suivantes (évite un écran vide à l'ouverture).
+  bool inclure_derniere = 2;
+}
+
+message Filtre {
+  NiveauRisque niveau_minimum = 1;               // INCONNU = pas de filtre
+  repeated string patient_ids = 2;               // vide = tous les patients
+  repeated TypeAlerte types = 3;                 // vide = tous les types
+  Priorite priorite_minimum = 4;                 // INCONNUE = pas de filtre
+}
+
+message Alerte {
+  string alerte_id = 1;                          // UUID
+  string patient_id = 2;
+  TypeAlerte type = 3;
+  Priorite priorite = 4;
+  NiveauRisque niveau_risque = 5;
+  int32 score_news2 = 6;
+  string message = 7;                            // texte lisible, ex. "FC 172 bpm — suspicion de crise cardiaque"
+  Mesure mesure_declenchante = 8;
+  google.protobuf.Timestamp horodatage = 9;
+}
+
+message ListePatients {
+  repeated string patient_ids = 1;
+}
+
+message DernieresMesures {
+  // patient_id -> dernière mesure ; un patient sans mesure est absent de la map.
+  map<string, Mesure> par_patient = 1;
+}
+
+message RequeteHistorique {
+  string patient_id = 1;
+  google.protobuf.Timestamp debut = 2;
+  google.protobuf.Timestamp fin = 3;
+  int32 limite = 4;                              // 0 = valeur par défaut (500)
+}
+
+message HistoriqueMesures {
+  string patient_id = 1;
+  repeated Mesure mesures = 2;                   // ordre chronologique croissant
+}

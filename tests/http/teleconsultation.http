@@ -1,0 +1,62 @@
+### =============================================================================
+### Service 5 : Téléconsultation (REST). La signalisation WebRTC (Socket.IO) se teste avec le
+### client web (phase 9) ou avec le script décrit dans le README du service.
+### =============================================================================
+@tlc = {{gateway}}/teleconsultation
+
+### -----------------------------------------------------------------------------
+### Toutes les requêtes passent par la GATEWAY, avec un jeton JWT (phase 8).
+### Port de la Gateway : 8080 par défaut (GATEWAY_PORT dans .env ; 8088 si 8080 est déjà pris).
+@gateway = http://localhost:8080
+
+### 0. Connexion : le jeton obtenu est réutilisé automatiquement par les requêtes de ce fichier
+# @name connexion
+POST {{gateway}}/auth/login
+Content-Type: application/json
+
+{ "username": "dr.kooli", "password": "demo1234" }
+
+### Santé (source des constantes, IA locale, salles actives)
+GET {{tlc}}/health
+Authorization: Bearer {{connexion.response.body.accessToken}}
+
+### Créer une téléconsultation (ce que fait l'orchestrateur à l'étape 4 du workflow B)
+# @name creation
+POST {{tlc}}/api/teleconsultations
+Authorization: Bearer {{connexion.response.body.accessToken}}
+Content-Type: application/json
+Idempotency-Key: demo-tlc-001
+X-Correlation-Id: WF-B-DEMO
+
+{
+  "patientId": "P002",
+  "medecinId": "M002",
+  "motif": "Pré-alerte NEWS2 ORANGE : désaturation progressive",
+  "workflowId": "WF-B-DEMO"
+}
+
+### Consulter
+GET {{tlc}}/api/teleconsultations/{{creation.response.body.id}}
+Authorization: Bearer {{connexion.response.body.accessToken}}
+
+### Téléconsultations d'un lot de patients (DataLoader GraphQL)
+GET {{tlc}}/api/teleconsultations?patientIds=P001,P002
+Authorization: Bearer {{connexion.response.body.accessToken}}
+
+### Brouillon de compte rendu par l'IA locale (après le début de l'appel)
+POST {{tlc}}/api/teleconsultations/{{creation.response.body.id}}/brouillon-compte-rendu
+Authorization: Bearer {{connexion.response.body.accessToken}}
+Content-Type: application/json
+
+{ "notes": "dyspnée modérée depuis 2 j, pas de fièvre, toux grasse, SpO2 basse, pas de douleur thoracique" }
+
+### Terminer : c'est le médecin qui choisit la décision
+POST {{tlc}}/api/teleconsultations/{{creation.response.body.id}}/terminer
+Authorization: Bearer {{connexion.response.body.accessToken}}
+Content-Type: application/json
+
+{
+  "decision": "CONSULTATION_PRESENTIELLE",
+  "notes": "Désaturation modérée chez une patiente BPCO, sans signe de gravité. Consultation présentielle sous 48 h.",
+  "notesAssisteesIa": true
+}

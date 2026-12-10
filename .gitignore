@@ -1,0 +1,22 @@
+# Environnements et caches
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+dist/
+target/
+.idea/
+.vscode/
+*.log
+
+# Secrets locaux
+.env
+
+# Code généré depuis contracts/ (régénéré au build)
+services/telemetrie-grpc/app/pb/telemetrie_pb2*
+services/orchestrateur/app/pb/telemetrie_pb2*
+
+# Captures des tests de bout en bout du client web
+client-web/e2e/captures/

@@ -1,0 +1,11 @@
+# Orchestrateur : workflows A et B (mode codé)
+fastapi==0.165.0
+uvicorn[standard]==0.54.0
+httpx==0.28.1
+zeep==4.3.3
+grpcio==1.85.4
+grpcio-health-checking==1.85.4
+protobuf>=7.35.1,<8
+asyncpg==0.32.0
+pydantic==2.14.4
+PyJWT==2.15.1

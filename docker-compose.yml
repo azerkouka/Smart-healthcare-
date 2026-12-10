@@ -1,0 +1,266 @@
+# =============================================================================
+# Smart Healthcare : plateforme complète
+#   docker compose up --build
+# Ce fichier est complété à chaque phase.
+#   Phase 2 : PostgreSQL + S4 (gRPC) + capteur ; phase 3 : S1 (SOAP) ; phase 4 : S2 (REST) ;
+#   phase 5 : S3 (GraphQL) ; phase 6 : S5 (téléconsultation) + Ollama (IA locale) ;
+#   phase 7 : orchestrateur (workflows A et B) ; phase 8 : Gateway Nginx + authentification JWT.
+# Toutes les variables ont une valeur par défaut : le fichier .env est facultatif.
+# =============================================================================
+name: smart-healthcare
+
+x-secret-jwt: &secret-jwt ${JWT_SECRET:-dev-smart-healthcare-secret-jwt-a-changer-en-production}
+
+x-journalisation: &journalisation
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      DPI_DB_PASSWORD: ${DPI_DB_PASSWORD:-dpi_pwd}
+      PORTAIL_DB_PASSWORD: ${PORTAIL_DB_PASSWORD:-portail_pwd}
+      DASHBOARD_DB_PASSWORD: ${DASHBOARD_DB_PASSWORD:-dashboard_pwd}
+      TELEMETRIE_DB_PASSWORD: ${TELEMETRIE_DB_PASSWORD:-telemetrie_pwd}
+      TELECONSULTATION_DB_PASSWORD: ${TELECONSULTATION_DB_PASSWORD:-teleconsultation_pwd}
+      ORCHESTRATEUR_DB_PASSWORD: ${ORCHESTRATEUR_DB_PASSWORD:-orchestrateur_pwd}
+      AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD:-auth_pwd}
+    volumes:
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+      - donnees-postgres:/var/lib/postgresql/data
+    ports: ["5432:5432"]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging: *journalisation
+
+  # --- Authentification : connexion, émission et vérification des JWT -------
+  auth:
+    build:
+      context: .
+      dockerfile: services/auth/Dockerfile
+    environment:
+      DATABASE_URL: postgresql://auth_user:${AUTH_DB_PASSWORD:-auth_pwd}@postgres:5432/auth_db
+      JWT_SECRET: *secret-jwt
+      CLIENTS_SERVICE: ${CLIENTS_SERVICE:-outil-demo:demo-secret-outillage}
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: unless-stopped
+    logging: *journalisation
+
+  # --- API Gateway : SEUL point d'entrée (routage, JWT, CORS, WebSocket, SSE) --
+  gateway:
+    image: nginx:1.30.8-alpine
+    volumes:
+      - ./gateway/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./gateway/snippets:/etc/nginx/snippets:ro
+    # Port public de la plateforme (8080 par défaut ; modifiable via GATEWAY_PORT si 8080 est déjà pris)
+    ports: ["${GATEWAY_PORT:-8080}:80"]
+    depends_on:
+      auth: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+    logging: *journalisation
+
+  # --- Client web React (servi derrière la Gateway, route « / ») ---------------
+  # Pas de port publié : le navigateur passe par la Gateway (même origine pour l'API,
+  # les WebSocket et les SSE).
+  client-web:
+    build:
+      context: ./client-web
+    restart: unless-stopped
+    logging: *journalisation
+
+  # --- S1 : DPI et facturation CNAM (SOAP) -----------------------------------
+  dpi-soap:
+    build:
+      context: .
+      dockerfile: services/dpi-soap/Dockerfile
+    environment:
+      JWT_SECRET: *secret-jwt
+      DATABASE_URL: jdbc:postgresql://postgres:5432/dpi_db
+      DB_USER: dpi_user
+      DB_PASSWORD: ${DPI_DB_PASSWORD:-dpi_pwd}
+      DEMO_DONNEES: "true"
+    ports: ["8081:8081"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: unless-stopped
+    logging: *journalisation
+
+  # --- S2 : Portail patient et rendez-vous (REST) ----------------------------
+  portail-rest:
+    build:
+      context: .
+      dockerfile: services/portail-rest/Dockerfile
+    environment:
+      JWT_SECRET: *secret-jwt
+      DATABASE_URL: postgresql://portail_user:${PORTAIL_DB_PASSWORD:-portail_pwd}@postgres:5432/portail_db
+      DEMO_DONNEES: "true"
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ports: ["8082:8082"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: unless-stopped
+    logging: *journalisation
+
+  # --- S3 : Tableau de bord médical (GraphQL) --------------------------------
+  # Consolide S4 (gRPC), S2 (REST) et S5 (REST). Une source absente n'empêche pas le
+  # démarrage : ses champs reviennent vides, avec un avertissement dans la réponse.
+  dashboard-graphql:
+    build:
+      context: .
+      dockerfile: services/dashboard-graphql/Dockerfile
+    environment:
+      JWT_SECRET: *secret-jwt
+      DATABASE_URL: postgresql://dashboard_user:${DASHBOARD_DB_PASSWORD:-dashboard_pwd}@postgres:5432/dashboard_db
+      TELEMETRIE_ADDR: telemetrie-grpc:50051
+      PORTAIL_URL: http://portail-rest:8082
+      TELECONSULTATION_URL: http://teleconsultation:3000
+      DEMO_DONNEES: "true"
+      # Éditeur Apollo Sandbox sur http://localhost:4000/graphql (démonstration ; "false" en production)
+      SANDBOX_GRAPHQL: ${SANDBOX_GRAPHQL:-true}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports: ["4000:4000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: unless-stopped
+    logging: *journalisation
+
+  # --- S4 : Télémétrie médicale (gRPC) ---------------------------------------
+  telemetrie-grpc:
+    build:
+      context: .
+      dockerfile: services/telemetrie-grpc/Dockerfile
+    environment:
+      JWT_SECRET: *secret-jwt
+      DATABASE_URL: postgresql://telemetrie_user:${TELEMETRIE_DB_PASSWORD:-telemetrie_pwd}@postgres:5432/telemetrie_db
+      GRPC_PORT: "50051"
+      HTTP_PORT: "8084"
+      ANTI_RAFALE_SECONDES: ${ANTI_RAFALE_SECONDES:-60}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ports: ["50051:50051", "8084:8084"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: unless-stopped
+    logging: *journalisation
+
+  # --- Capteur IoT virtuel (même image que S4, autre commande) ----------------
+  capteur-simule:
+    build:
+      context: .
+      dockerfile: services/telemetrie-grpc/Dockerfile
+    command: ["python", "-m", "capteur.main"]
+    environment:
+      JWT_SECRET: *secret-jwt
+      TELEMETRIE_ADDR: telemetrie-grpc:50051
+      PATIENTS: ${CAPTEUR_PATIENTS:-P001,P002,P005,P007}
+      INTERVALLE_SECONDES: "1.0"
+      DUREE_FLUX_SECONDES: "60"
+      HTTP_PORT: "8090"
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ports: ["8090:8090"]
+    depends_on:
+      telemetrie-grpc: { condition: service_healthy }
+    restart: unless-stopped
+    logging: *journalisation
+
+  # --- S5 : Téléconsultation (REST + signalisation WebRTC + brouillon IA) -----
+  teleconsultation:
+    build:
+      context: .
+      dockerfile: services/teleconsultation/Dockerfile
+    environment:
+      JWT_SECRET: *secret-jwt
+      DATABASE_URL: postgresql://teleconsultation_user:${TELECONSULTATION_DB_PASSWORD:-teleconsultation_pwd}@postgres:5432/teleconsultation_db
+      URL_PUBLIQUE: ${URL_PUBLIQUE:-http://localhost:8080}
+      VITALS_SOURCE: ${VITALS_SOURCE:-grpc}
+      TELEMETRIE_ADDR: telemetrie-grpc:50051
+      OLLAMA_URL: http://ollama:11434
+      OLLAMA_MODELE: ${OLLAMA_MODELE:-qwen2.5:3b}
+      # Webhook de fin d'appel → reprise du workflow B
+      ORCHESTRATEUR_CALLBACK_URL: http://orchestrateur:8000/orchestrator/callbacks/teleconsultation-terminee
+      # TURN facultatif (NAT stricts) : TURN_URL, TURN_USERNAME, TURN_CREDENTIAL
+      TURN_URL: ${TURN_URL:-}
+      TURN_USERNAME: ${TURN_USERNAME:-}
+      TURN_CREDENTIAL: ${TURN_CREDENTIAL:-}
+      DEMO_DONNEES: "true"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports: ["3000:3000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: unless-stopped
+    logging: *journalisation
+
+  # --- Orchestrateur : workflows A et B (mode codé) --------------------------
+  orchestrateur:
+    build:
+      context: .
+      dockerfile: services/orchestrateur/Dockerfile
+    environment:
+      JWT_SECRET: *secret-jwt
+      DATABASE_URL: postgresql://orchestrateur_user:${ORCHESTRATEUR_DB_PASSWORD:-orchestrateur_pwd}@postgres:5432/orchestrateur_db
+      TELEMETRIE_ADDR: telemetrie-grpc:50051
+      DPI_URL: http://dpi-soap:8081/soap/dpi
+      PORTAIL_URL: http://portail-rest:8082
+      DASHBOARD_URL: http://dashboard-graphql:4000/graphql
+      TELECONSULTATION_URL: http://teleconsultation:3000
+      SANTE_DPI: http://dpi-soap:8081/health
+      SANTE_TELEMETRIE: http://telemetrie-grpc:8084/health
+      SANTE_CAPTEUR: http://capteur-simule:8090/health
+      ECOUTE_ALERTES: "true"
+      DELAI_ATTENTE_APPEL_S: ${DELAI_ATTENTE_APPEL_S:-7200}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ports: ["8000:8000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: unless-stopped
+    logging: *journalisation
+
+  # --- IA locale : Ollama (brouillons de comptes rendus) ----------------------
+  # Les données de santé ne quittent jamais la plateforme. Le service de téléconsultation
+  # fonctionne même si Ollama est absent (brouillon de secours par modèle de texte).
+  ollama:
+    image: ollama/ollama:0.40.19
+    volumes:
+      - modeles-ollama:/root/.ollama
+    # Pas de port publié : seul le service de téléconsultation l'appelle, dans le réseau Docker.
+    # (Cela évite aussi un conflit avec un Ollama déjà installé sur la machine hôte, port 11434.)
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    logging: *journalisation
+
+  # Téléchargement automatique du modèle au premier démarrage (~2 Go, une seule fois)
+  ollama-init:
+    image: ollama/ollama:0.40.19
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["ollama", "pull", "${OLLAMA_MODELE:-qwen2.5:3b}"]
+    depends_on:
+      ollama: { condition: service_healthy }
+    restart: "no"
+    logging: *journalisation
+
+  # --- Outil : client grpcurl (non démarré par défaut) ------------------------
+  #   docker compose run --rm grpcurl -plaintext telemetrie-grpc:50051 list
+  grpcurl:
+    image: fullstorydev/grpcurl:v1.9.3
+    profiles: ["outils"]
+
+volumes:
+  donnees-postgres:
+  modeles-ollama:

@@ -1,0 +1,243 @@
+asyncapi: 3.0.0
+info:
+  title: Service 5 — Téléconsultation (signalisation WebRTC & constantes temps réel)
+  version: 1.0.0
+  description: |
+    Événements Socket.IO du service de téléconsultation. Le document décrit le point de vue
+    du **serveur** : `receive` = événement émis par le navigateur, `send` = événement émis
+    par le serveur.
+
+    * Transport : Socket.IO v4, chemin `/teleconsultation/socket.io`, via la Gateway (upgrade WebSocket).
+    * Authentification : le JWT est passé dans la poignée de main (`io(url, { auth: { token } })`)
+      ou dans le paramètre de requête `token`, car un navigateur ne peut pas ajouter d'en-tête à un WebSocket.
+    * Le média (audio et vidéo) ne transite **jamais** par le serveur : il circule en P2P entre
+      navigateurs (WebRTC, STUN public par défaut, TURN coturn optionnel).
+    * Une salle accepte 2 participants au maximum, un par rôle. Le MEDECIN est l'initiateur :
+      il crée l'offre SDP.
+defaultContentType: application/json
+
+servers:
+  gateway:
+    host: localhost:8080
+    pathname: /teleconsultation/socket.io
+    protocol: ws
+    description: Socket.IO via l'API Gateway Nginx
+
+channels:
+  salle:
+    address: /salle
+    title: Salle de téléconsultation (namespace Socket.IO)
+    description: Une room Socket.IO par téléconsultation (`tlc:<id>`).
+    messages:
+      join: { $ref: '#/components/messages/join' }
+      joined: { $ref: '#/components/messages/joined' }
+      peerJoined: { $ref: '#/components/messages/peerJoined' }
+      signalEntrant: { $ref: '#/components/messages/signal' }
+      signalSortant: { $ref: '#/components/messages/signalRelaye' }
+      leave: { $ref: '#/components/messages/leave' }
+      peerLeft: { $ref: '#/components/messages/peerLeft' }
+      callEnded: { $ref: '#/components/messages/callEnded' }
+      vitals: { $ref: '#/components/messages/vitals' }
+      erreur: { $ref: '#/components/messages/erreur' }
+  notifications:
+    address: /notifications
+    title: Notifications utilisateur (namespace Socket.IO)
+    description: À la connexion, le serveur place le socket dans la room `user:<patientId|medecinId>` déduite du JWT.
+    messages:
+      teleconsultationPlanifiee: { $ref: '#/components/messages/teleconsultationPlanifiee' }
+      teleconsultationTerminee: { $ref: '#/components/messages/teleconsultationTerminee' }
+
+operations:
+  rejoindreSalle:
+    action: receive
+    channel: { $ref: '#/channels/salle' }
+    summary: Un participant demande à entrer dans la salle.
+    messages: [ { $ref: '#/channels/salle/messages/join' } ]
+    reply:
+      channel: { $ref: '#/channels/salle' }
+      messages: [ { $ref: '#/channels/salle/messages/joined' } ]
+  annoncerArrivee:
+    action: send
+    channel: { $ref: '#/channels/salle' }
+    summary: Prévient l'autre participant qu'un pair est arrivé (le médecin crée alors l'offre).
+    messages: [ { $ref: '#/channels/salle/messages/peerJoined' } ]
+  recevoirSignal:
+    action: receive
+    channel: { $ref: '#/channels/salle' }
+    summary: Offre / réponse SDP ou candidat ICE envoyé par un participant.
+    messages: [ { $ref: '#/channels/salle/messages/signalEntrant' } ]
+  relayerSignal:
+    action: send
+    channel: { $ref: '#/channels/salle' }
+    summary: Relais du signal vers l'autre participant uniquement.
+    messages: [ { $ref: '#/channels/salle/messages/signalSortant' } ]
+  quitterSalle:
+    action: receive
+    channel: { $ref: '#/channels/salle' }
+    messages: [ { $ref: '#/channels/salle/messages/leave' } ]
+  annoncerDepart:
+    action: send
+    channel: { $ref: '#/channels/salle' }
+    summary: Émis lors d'un `leave` ou d'une déconnexion.
+    messages: [ { $ref: '#/channels/salle/messages/peerLeft' } ]
+  annoncerFinAppel:
+    action: send
+    channel: { $ref: '#/channels/salle' }
+    summary: Émis à toute la salle quand la téléconsultation passe à TERMINEE (REST /terminer).
+    messages: [ { $ref: '#/channels/salle/messages/callEnded' } ]
+  pousserConstantes:
+    action: send
+    channel: { $ref: '#/channels/salle' }
+    summary: Constantes du patient (~1/s) issues du stream gRPC SuivreConstantes ou du simulateur de repli.
+    messages: [ { $ref: '#/channels/salle/messages/vitals' } ]
+  signalerErreur:
+    action: send
+    channel: { $ref: '#/channels/salle' }
+    messages: [ { $ref: '#/channels/salle/messages/erreur' } ]
+  notifierPlanification:
+    action: send
+    channel: { $ref: '#/channels/notifications' }
+    summary: Envoie au médecin et au patient leur lien respectif.
+    messages: [ { $ref: '#/channels/notifications/messages/teleconsultationPlanifiee' } ]
+  notifierFin:
+    action: send
+    channel: { $ref: '#/channels/notifications' }
+    messages: [ { $ref: '#/channels/notifications/messages/teleconsultationTerminee' } ]
+
+components:
+  messages:
+    join:
+      name: join
+      title: Rejoindre
+      payload:
+        type: object
+        required: [teleconsultationId]
+        properties:
+          teleconsultationId: { type: string, example: TLC-000012 }
+        description: Le rôle (MEDECIN / PATIENT) est déduit du JWT, jamais du message.
+    joined:
+      name: joined
+      title: Entrée acceptée (acknowledgement)
+      payload:
+        type: object
+        required: [teleconsultationId, role, initiateur, iceServers]
+        properties:
+          teleconsultationId: { type: string }
+          role: { type: string, enum: [MEDECIN, PATIENT] }
+          initiateur: { type: boolean, description: 'true pour le MEDECIN : il crée l''offre' }
+          pairPresent: { type: boolean }
+          statut: { type: string, enum: [PLANIFIEE, EN_COURS] }
+          iceServers:
+            type: array
+            items:
+              type: object
+              properties:
+                urls: { type: string, example: 'stun:stun.l.google.com:19302' }
+                username: { type: string }
+                credential: { type: string }
+    peerJoined:
+      name: peer-joined
+      payload:
+        type: object
+        required: [role]
+        properties:
+          role: { type: string, enum: [MEDECIN, PATIENT] }
+          nom: { type: string }
+    signal:
+      name: signal
+      title: Signal WebRTC (émis par un participant)
+      payload: { $ref: '#/components/schemas/SignalWebRTC' }
+    signalRelaye:
+      name: signal
+      title: Signal WebRTC relayé
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/SignalWebRTC'
+          - type: object
+            properties:
+              de: { type: string, enum: [MEDECIN, PATIENT] }
+    leave:
+      name: leave
+      payload:
+        type: object
+        properties:
+          teleconsultationId: { type: string }
+    peerLeft:
+      name: peer-left
+      payload:
+        type: object
+        required: [role]
+        properties:
+          role: { type: string, enum: [MEDECIN, PATIENT] }
+          raison: { type: string, enum: [QUITTE, DECONNEXION] }
+    callEnded:
+      name: call-ended
+      payload:
+        type: object
+        required: [teleconsultationId, decision, dureeSecondes]
+        properties:
+          teleconsultationId: { type: string }
+          decision: { type: string, enum: [RAS, CONSULTATION_PRESENTIELLE, AMBULANCE] }
+          dureeSecondes: { type: integer }
+    vitals:
+      name: vitals
+      payload:
+        type: object
+        required: [patientId, horodatage, scoreNews2, niveauRisque, source]
+        properties:
+          patientId: { type: string }
+          horodatage: { type: string, format: date-time }
+          frequenceCardiaque: { type: integer }
+          spo2: { type: integer }
+          frequenceRespiratoire: { type: integer }
+          temperature: { type: number }
+          tensionSystolique: { type: integer }
+          tensionDiastolique: { type: integer }
+          scoreNews2: { type: integer }
+          niveauRisque: { type: string, enum: [VERT, ORANGE, ROUGE, INCONNU] }
+          source: { type: string, enum: [grpc, simulator] }
+    erreur:
+      name: erreur
+      payload:
+        type: object
+        required: [code, message]
+        properties:
+          code:
+            type: string
+            enum: [NON_AUTHENTIFIE, NON_AUTORISE, TELECONSULTATION_INCONNUE, TELECONSULTATION_TERMINEE, SALLE_PLEINE, ROLE_DEJA_PRIS, SIGNAL_INVALIDE]
+          message: { type: string }
+    teleconsultationPlanifiee:
+      name: teleconsultation-planifiee
+      payload:
+        type: object
+        required: [teleconsultationId, patientId, medecinId, motif, lien]
+        properties:
+          teleconsultationId: { type: string }
+          patientId: { type: string }
+          medecinId: { type: string }
+          motif: { type: string }
+          lien: { type: string, description: 'Lien propre au destinataire (patient ou médecin)' }
+          creeLe: { type: string, format: date-time }
+    teleconsultationTerminee:
+      name: teleconsultation-terminee
+      payload:
+        type: object
+        required: [teleconsultationId, decision]
+        properties:
+          teleconsultationId: { type: string }
+          decision: { type: string, enum: [RAS, CONSULTATION_PRESENTIELLE, AMBULANCE] }
+          dureeSecondes: { type: integer }
+  schemas:
+    SignalWebRTC:
+      type: object
+      required: [type]
+      properties:
+        type: { type: string, enum: [offer, answer, ice] }
+        sdp: { type: string, description: 'Présent pour offer / answer' }
+        candidate:
+          type: object
+          description: RTCIceCandidateInit (présent pour ice)
+          properties:
+            candidate: { type: string }
+            sdpMid: { type: string }
+            sdpMLineIndex: { type: integer }
