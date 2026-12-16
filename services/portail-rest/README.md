@@ -132,7 +132,7 @@ python -m venv .venv && .venv/Scripts/pip install -r requirements-dev.txt
 ## Tests
 
 ```bash
-.venv/Scripts/python -m pytest -q      # 68 tests
+.venv/Scripts/python -m pytest -q      # 70 tests
 ```
 
 Sans rien installer (Docker seul), depuis la racine du dépôt : `./scripts/tester-tout.sh portail-rest`.

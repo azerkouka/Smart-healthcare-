@@ -32,6 +32,49 @@ async def test_alerte_rouge_repetee_ignoree_pendant_un_workflow_a(env):
     await env.orch.attendre_taches()
 
 
+async def test_crise_qui_dure_une_seule_ambulance(env):
+    """Le capteur rappelle l'alerte toutes les 60 s tant que la crise dure : une seule intervention."""
+    d1, a = await env.lancer(alerte("P001"))
+    assert d1["action"] == "WORKFLOW_A" and a["statut"] == "TERMINE"
+    rappel = await env.orch.sur_alerte(alerte("P001"))                              # rappel 60 s plus tard
+    assert rappel["action"] == "IGNOREE" and a["id"] in rappel["raison"]
+    assert len(await env.depot.lister()) == 1
+
+
+async def test_nouvelle_crise_apres_retour_a_la_normale(env):
+    """Rappels espacés de 60 s : même épisode. Après un silence (retour à la normale), nouvel épisode."""
+    instant = [datetime.now(timezone.utc)]
+    orch = Orchestrateur(env.depot, env.bus, env.clients, env.config, horloge=lambda: instant[0])
+    assert (await orch.sur_alerte(alerte("P001")))["action"] == "WORKFLOW_A"
+    await orch.attendre_taches()
+    instant[0] += timedelta(seconds=60)                                              # rappel du capteur
+    assert (await orch.sur_alerte(alerte("P001")))["action"] == "IGNOREE"
+    instant[0] += timedelta(seconds=env.config.fenetre_episode_s + 30)               # patient revenu à la normale
+    assert (await orch.sur_alerte(alerte("P001")))["action"] == "WORKFLOW_A"         # nouvelle crise
+    await orch.attendre_taches()
+    assert len(await env.depot.lister()) == 2
+
+
+async def test_rappel_relance_si_l_intervention_a_echoue(env):
+    """Ambulance non engagée (workflow A en ECHEC) : le rappel suivant doit relancer l'intervention."""
+    instant = [datetime.now(timezone.utc)]
+    orch = Orchestrateur(env.depot, env.bus, env.clients, env.config, horloge=lambda: instant[0])
+    await orch.sur_alerte(alerte("P001"))
+    await orch.attendre_taches()
+    premier = (await env.depot.lister())[0]
+    await env.depot.maj_workflow(premier["id"], statut="ECHEC")
+    instant[0] += timedelta(seconds=60)
+    assert (await orch.sur_alerte(alerte("P001")))["action"] == "WORKFLOW_A"
+    await orch.attendre_taches()
+
+
+async def test_declenchement_manuel_toujours_possible_apres_une_intervention(env):
+    await env.lancer(alerte("P007", "ROUGE", "CHUTE"))
+    d = await env.orch.declencher_manuellement("A", "P007", "CHUTE", "Nouvelle chute constatée par le médecin")
+    assert d["action"] == "WORKFLOW_A"
+    await env.orch.attendre_taches()
+
+
 async def test_niveau_vert_aucun_workflow(env):
     assert (await env.orch.sur_alerte(alerte("P001", "VERT")))["action"] == "IGNOREE"
 

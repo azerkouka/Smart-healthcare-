@@ -101,6 +101,8 @@ Le flux gRPC est **rétabli automatiquement** (délai croissant de 1 s à 15 s) 
 | `PORTAIL_URL`, `DASHBOARD_URL`, `TELECONSULTATION_URL` | localhost | S2, S3, S5 |
 | `ECOUTE_ALERTES` | `true` | abonnement gRPC aux alertes |
 | `DELAI_ATTENTE_APPEL_S` | `7200` | attente maximale de la fin d'appel (workflow B) |
+| `FENETRE_EPISODE_S` | `150` | alertes ROUGE espacées de moins de ce délai = **même crise** : une seule intervention (les rappels du capteur toutes les 60 s ne renvoient pas d'ambulance) |
+| `DELAI_REARMEMENT_A_S` | `1800` | plafond : au-delà, une crise qui dure peut relancer une intervention |
 | `MEDECIN_URGENTISTE` | `M004` | médecin des feuilles d'intervention |
 
 ## Démonstration (vérifiée en conditions réelles)
@@ -136,7 +138,7 @@ JWT_SECRET=un-secret-local-d-au-moins-32-caracteres .venv/Scripts/uvicorn --fact
 ## Tests
 
 ```bash
-.venv/Scripts/python -m pytest -q      # 40 tests
+.venv/Scripts/python -m pytest -q      # 44 tests
 ```
 
 Sans rien installer (Docker seul), depuis la racine du dépôt : `./scripts/tester-tout.sh orchestrateur`.

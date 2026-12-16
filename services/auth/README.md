@@ -78,7 +78,7 @@ JWT_SECRET=un-secret-local-d-au-moins-32-caracteres .venv/Scripts/uvicorn --fact
 ## Tests
 
 ```bash
-.venv/Scripts/python -m pytest -q      # 15 tests
+.venv/Scripts/python -m pytest -q      # 16 tests
 ```
 
 Sans rien installer (Docker seul), depuis la racine du dépôt : `./scripts/tester-tout.sh auth`.

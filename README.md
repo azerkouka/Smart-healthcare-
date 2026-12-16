@@ -110,7 +110,7 @@ flowchart LR
   GW -- /soap --> S1["S1 DPI & CNAM<br/><b>SOAP</b> · Spring-WS"]
   GW -- /api --> S2["S2 Portail & RDV<br/><b>REST</b> · FastAPI"]
   GW -- "/graphql (HTTP + WS)" --> S3["S3 Tableau de bord<br/><b>GraphQL</b> · Apollo"]
-  GW -- "/teleconsultation (HTTP + WS)" --> S5["S5 Téléconsultation<br/><b>REST + Socket.IO</b>"]
+  GW -- "/teleconsultation (HTTP + WS)" --> S5["S5 Téléconsultation<br/><b>REST + SignalR</b> (C#)"]
   GW -- "/orchestrator (REST + SSE)" --> ORCH[Orchestrateur<br/>FastAPI]
 
   CAP[Capteur IoT virtuel] -- "gRPC client-stream" --> S4["S4 Télémétrie<br/><b>gRPC</b> · NEWS2"]
@@ -134,7 +134,7 @@ flowchart LR
 
 ### Principes
 
-- **Contrats d'abord** : `contracts/` est la source unique de vérité. Le WSDL et l'XSD génèrent le code JAXB ; le `.proto` génère les stubs Python et Node ; le SDL est chargé tel quel ; les OpenAPI sont comparés au code par les tests.
+- **Contrats d'abord** : `contracts/` est la source unique de vérité. Le WSDL et l'XSD génèrent le code JAXB ; le `.proto` génère les stubs Python, Node et C# ; le SDL est chargé tel quel ; les OpenAPI sont comparés au code par les tests.
 - **Base de données par service** : 7 bases logiques et 7 utilisateurs, avec `REVOKE CONNECT FROM PUBLIC`. Aucun service ne lit la base d'un autre ; toute donnée externe passe par l'API du service propriétaire.
 - **Orchestration codée** : les workflows A et B sont écrits explicitement. Chaque étape est persistée *avant* d'être exécutée (reprise après arrêt). Une erreur transitoire est rejouée (retry) ; une erreur métier suit la politique de l'étape : continuer, compenser ou échouer.
 - **Corrélation de bout en bout** : un identifiant traverse tous les protocoles (`X-Correlation-Id` en HTTP, en-tête `dpi:Correlation` en SOAP, métadonnée `x-correlation-id` en gRPC). On le retrouve dans les journaux JSON des 7 services.
@@ -155,7 +155,7 @@ La conception complète (modèles de données, politique d'erreur étape par ét
 | **S2** Portail patient et rendez-vous | **REST** JSON | ressources CRUD, sémantique HTTP, erreurs RFC 9457 | Python 3.12, FastAPI, SQLAlchemy 2 | [`portail-rdv.openapi.yaml`](contracts/rest/portail-rdv.openapi.yaml) | [README](services/portail-rest/README.md) |
 | **S3** Tableau de bord médical | **GraphQL** (+ subscriptions WebSocket) | requêtes à la carte, 4 sources en un aller-retour, **DataLoader** | Node 22, Apollo Server 5, graphql-ws, DataLoader | [`dashboard.graphql`](contracts/graphql/dashboard.graphql) | [README](services/dashboard-graphql/README.md) |
 | **S4** Télémétrie médicale | **gRPC** (HTTP/2, 3 types de streaming) | flux continus et compacts, contrat `.proto` multi-langage | Python, grpcio asyncio, NEWS2 | [`telemetrie.proto`](contracts/grpc/telemetrie.proto) | [README](services/telemetrie-grpc/README.md) |
-| **S5** Téléconsultation (bonus) | **WebRTC** + **Socket.IO** + REST | vidéo pair à pair, signalisation et constantes en temps réel | Node 22, Express 5, Socket.IO 4, Ollama | [AsyncAPI](contracts/asyncapi/teleconsultation.asyncapi.yaml), [OpenAPI](contracts/rest/teleconsultation.openapi.yaml) | [README](services/teleconsultation/README.md) |
+| **S5** Téléconsultation (bonus) | **WebRTC** + **SignalR** (WebSocket) + REST | vidéo pair à pair, signalisation et constantes en temps réel | **C# / .NET 10**, ASP.NET Core, SignalR, Ollama | [AsyncAPI](contracts/asyncapi/teleconsultation.asyncapi.yaml), [OpenAPI](contracts/rest/teleconsultation.openapi.yaml) | [README](services/teleconsultation/README.md) |
 | Orchestrateur | REST + **SSE** | workflows A et B, pont gRPC → navigateur | FastAPI, zeep, grpcio, httpx | Swagger `/orchestrator/docs` | [README](services/orchestrateur/README.md) |
 | Authentification | REST | JWT (HS256, 3 rôles plus SYSTEME) | FastAPI, PyJWT, bcrypt | Swagger `/auth/docs` | [README](services/auth/README.md) |
 | API Gateway | HTTP, WS, SSE | point d'entrée unique, contrôle JWT | Nginx 1.30 | [`nginx.conf`](gateway/nginx.conf) | [README](gateway/README.md) |
@@ -243,13 +243,13 @@ sequenceDiagram
   O->>S1: verifierDroitsCNAM (TLC) → couvert
   O->>S2: POST /api/rendez-vous {TELECONSULTATION}
   O->>S5: POST /api/teleconsultations {workflowId}
-  S5-)M: notification « teleconsultation-planifiee » (Socket.IO)
+  S5-)M: notification « teleconsultation-planifiee » (SignalR)
   S5-)P: notification + lien vers la salle
   Note over O: WF-B EN_ATTENTE
   M->>S5: join (salle)
   P->>S5: join (salle)
-  M-->>P: WebRTC offer / answer / ICE (relayés par Socket.IO)
-  Note over M,P: vidéo pair à pair + constantes en direct (gRPC → Socket.IO « vitals »)
+  M-->>P: WebRTC offer / answer / ICE (relayés par SignalR)
+  Note over M,P: vidéo pair à pair + constantes en direct (gRPC → SignalR « vitals »)
   M->>S5: brouillon de compte rendu (IA locale Ollama), relu par le médecin
   M->>S5: POST /terminer {décision}
   S5-)O: webhook teleconsultation-terminee
@@ -270,9 +270,9 @@ Les étapes en cas d'échec (retry, poursuite dégradée, **compensation** : ann
 |---|---|
 | Alertes du médecin | S4 → orchestrateur → mutation GraphQL → **subscription** `nouvelleAlerte` (graphql-ws) |
 | Courbes des constantes | S4 `SuivreConstantes` → orchestrateur (**pont gRPC → SSE**) → `EventSource` |
-| Constantes pendant l'appel | S4 → S5 → événement Socket.IO `vitals` |
+| Constantes pendant l'appel | S4 → S5 → événement SignalR `vitals` |
 | Avancement des workflows | orchestrateur → **SSE** `/orchestrator/workflows/flux` |
-| Invitation à une téléconsultation | S5 → Socket.IO `/notifications` |
+| Invitation à une téléconsultation | S5 → hub SignalR `/notifications` |
 
 ---
 
@@ -314,22 +314,22 @@ Médecins : M001 Dr Mejri (cardiologie), M002 Dr Kooli (pneumologie), M003 Dr Sa
 
 | Niveau | Outil | Volume | Commande |
 |---|---|---|---|
-| Unitaires et intégration, par service | pytest, Vitest, JUnit 5 | **362 tests** | `./scripts/tester-tout.sh` (Docker seul) |
+| Unitaires et intégration, par service | pytest, Vitest, JUnit 5, xUnit | **370 tests** | `./scripts/tester-tout.sh` (Docker seul) |
 | API de bout en bout, via la Gateway | Postman / newman | **54 requêtes, 87 assertions** | voir ci-dessous |
 | Parcours navigateur (dont un **appel WebRTC réel**) | Playwright, Chromium | **29 vérifications** | `./scripts/tester-tout.sh --e2e` |
-| **Workflows A et B avec les vrais services** (capteur réel, appel Socket.IO, décisions, faute SOAP) | Node, contre la plateforme démarrée | **4 scénarios** | `./scripts/tester-tout.sh --e2e` |
+| **Workflows A et B avec les vrais services** (capteur réel, appel SignalR, décisions, faute SOAP) | Node, contre la plateforme démarrée | **4 scénarios** | `./scripts/tester-tout.sh --e2e` |
 | Manuels | fichiers `.http`, enveloppes SOAP, grpcurl | toutes les opérations | [`tests/`](tests/) |
 | **Contrats** (validité + conformité du code) | protoc, lxml, openapi-spec-validator, graphql-js, parser AsyncAPI | les 7 contrats | `./scripts/valider-contrats.sh` ; méthode complète : [`docs/TESTER-LES-CONTRATS.md`](docs/TESTER-LES-CONTRATS.md) |
 
 | Service | Tests | Ce qui est couvert, par exemple |
 |---|---|---|
-| auth | 15 | jetons falsifiés ou expirés, `alg: none` rejeté, anti-force brute |
+| auth | 16 | jetons falsifiés ou expirés, `alg: none` rejeté, anti-force brute, jeton SignalR `access_token` |
 | telemetrie-grpc | 125 | barème NEWS2 aux bornes, seuils critiques, anti-rafale, hystérésis, streaming |
 | dpi-soap | 43 | calcul de remboursement (80/50/100 %, plafond, ALD, arrondis), faults typées, idempotence, sécurité |
-| portail-rest | 68 | réservation atomique, chevauchements, idempotence, isolation des patients, conformité OpenAPI |
+| portail-rest | 70 | réservation atomique, chevauchements, idempotence, isolation des patients, conformité OpenAPI |
 | dashboard-graphql | 30 | DataLoader (1 appel par lot), disjoncteur, dégradation, conformité au SDL, droits |
-| teleconsultation | 41 | machine à états, salle (2 participants, 1 par rôle), signalisation, IA avec repli |
-| orchestrateur | 40 | workflows A et B : nominal, retry, compensation, escalade B → A, reprise au redémarrage |
+| teleconsultation | 42 | machine à états, salle (2 participants, 1 par rôle), signalisation SignalR, JWT, IA avec repli (xUnit, C#) |
+| orchestrateur | 44 | workflows A et B : nominal, retry, compensation, escalade B → A, reprise au redémarrage |
 
 ### Tout lancer
 
@@ -370,7 +370,7 @@ gRPC n'entre pas dans une collection Postman exportable : ses commandes `grpcurl
 │   ├── portail-rest/           # S2 REST (Python)
 │   ├── dashboard-graphql/      # S3 GraphQL (Node)
 │   ├── telemetrie-grpc/        # S4 gRPC (Python) + capteur/ virtuel
-│   ├── teleconsultation/       # S5 WebRTC, Socket.IO, REST, IA (Node)
+│   ├── teleconsultation/       # S5 WebRTC, SignalR, REST, IA (C# / .NET 10)
 │   ├── orchestrateur/          # workflows A et B (Python)
 │   └── auth/                   # JWT (Python)
 ├── gateway/                    # Nginx : routes, JWT, CORS, WS, SSE

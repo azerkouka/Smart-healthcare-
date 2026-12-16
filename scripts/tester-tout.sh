@@ -2,7 +2,7 @@
 # =============================================================================
 # Lance TOUS les tests automatisés de la plateforme, avec Docker pour seul prérequis.
 # Chaque service est testé dans l'image officielle de son langage (python:3.12, node:22,
-# maven/temurin 17), avec le dépôt monté : rien à installer sur la machine.
+# maven/temurin 17, SDK .NET 10), avec le dépôt monté : rien à installer sur la machine.
 #
 #   ./scripts/tester-tout.sh                 # les 7 services
 #   ./scripts/tester-tout.sh auth portail-rest
@@ -10,7 +10,7 @@
 #                                            #   (plateforme démarrée, BASE_URL facultatif)
 #
 # Sous Windows : à lancer depuis Git Bash.
-# Caches (pip, npm, Maven) dans des volumes Docker : les relances sont rapides.
+# Caches (pip, npm, Maven, NuGet) dans des volumes Docker : les relances sont rapides.
 # =============================================================================
 set -uo pipefail
 
@@ -37,8 +37,11 @@ commande() {
       echo "python:3.12-slim|pip install -q --root-user-action=ignore -r requirements-dev.txt && python -m pytest -q -p no:cacheprovider" ;;
     telemetrie-grpc|orchestrateur)
       echo "python:3.12-slim|pip install -q --root-user-action=ignore -r requirements-dev.txt && python generer_stubs.py && python -m pytest -q -p no:cacheprovider" ;;
-    dashboard-graphql|teleconsultation)
+    dashboard-graphql)
       echo "node:22-slim|npm ci --no-audit --no-fund --loglevel=error && npm test" ;;
+    teleconsultation)
+      # C# / .NET 10 : xUnit v3 sur Microsoft.Testing.Platform (global.json) ; journal complet dans un fichier
+      echo "mcr.microsoft.com/dotnet/sdk:10.0.404|dotnet test --project tests/Teleconsultation.Tests.csproj > /tmp/dotnet.log 2>&1; c=\$?; grep -E '^failed|error|total:|failed:|succeeded:' /tmp/dotnet.log | tail -15; [ \$c -eq 0 ] && echo \"\$(grep -oE 'succeeded: [0-9]+' /tmp/dotnet.log | tail -1 | grep -oE '[0-9]+') passed\"; exit \$c" ;;
     dpi-soap)
       # Journal Maven complet dans un fichier : on n'affiche que les résultats (dont le total final)
       echo "maven:3.9-eclipse-temurin-17|mvn -B test -Dstyle.color=never > /tmp/mvn.log 2>&1; c=\$?; grep -E 'Tests run:|FAIL|ERROR\\]' /tmp/mvn.log | tail -12; exit \$c" ;;
@@ -57,8 +60,13 @@ for s in "${SERVICES[@]}"; do
   # node_modules et target sont masqués par des volumes anonymes (vierges à chaque lancement, d'où
   # l'absence de « mvn clean ») : les binaires de la machine
   # hôte (Windows) ne sont pas utilisés dans le conteneur Linux, et inversement.
+  # .NET : sorties bin/obj masquées de la même façon (service 5 seulement)
+  volumes_dotnet=()
+  [ "$s" = "teleconsultation" ] && for d in src/bin src/obj tests/bin tests/obj; do volumes_dotnet+=(-v "/depot/services/$s/$d"); done
   docker run --rm \
     -v "$RACINE_MONTAGE:/depot" \
+    "${volumes_dotnet[@]}" \
+    -v smart-healthcare-cache-nuget:/root/.nuget/packages \
     -v "/depot/services/$s/node_modules" \
     -v "/depot/services/$s/target" \
     -v smart-healthcare-cache-pip:/root/.cache/pip \
@@ -68,7 +76,7 @@ for s in "${SERVICES[@]}"; do
     -w "/depot/services/$s" "$image" sh -c "$cmd" 2>&1 | tee "$journal"
   code=${PIPESTATUS[0]}
   duree=$(( $(date +%s) - debut ))
-  # Ligne de synthèse propre à chaque outil (pytest, vitest, surefire)
+  # Ligne de synthèse propre à chaque outil (pytest, vitest, surefire, dotnet test)
   resume="$(grep -E '[0-9]+ passed|Tests +[0-9]+ passed|Tests run: [0-9]+, Failures' "$journal" | tail -1 | sed -E 's/\x1b\[[0-9;]*m//g; s/^ +//')"
   RESULTAT[$s]=$([ "$code" -eq 0 ] && echo "OK" || echo "ÉCHEC")
   RESUME[$s]="${resume:-?} (${duree} s)"

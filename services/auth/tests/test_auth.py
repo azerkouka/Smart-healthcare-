@@ -60,8 +60,17 @@ def test_verify_pour_la_gateway(client):
 def test_verify_jeton_dans_l_uri_d_origine(client):
     """WebSocket et EventSource : le jeton est dans l'URL d'origine que transmet la Gateway."""
     jeton = connexion(client, "dr.saidi").json()["accessToken"]
-    r = client.get("/auth/verify", headers={"X-Original-URI": f"/teleconsultation/socket.io/?EIO=4&transport=websocket&token={jeton}"})
+    r = client.get("/auth/verify", headers={"X-Original-URI": f"/orchestrator/flux?token={jeton}"})
     assert r.status_code == 200 and r.headers["x-medecin-id"] == "M003"
+
+
+def test_verify_jeton_signalr_access_token(client):
+    """SignalR (service 5) place le jeton dans ?access_token= lors de l'ouverture du WebSocket."""
+    jeton = connexion(client, "dr.saidi").json()["accessToken"]
+    uri = f"/teleconsultation/hubs/salle?id=Zx9-connexion&access_token={jeton}"
+    r = client.get("/auth/verify", headers={"X-Original-URI": uri})
+    assert r.status_code == 200 and r.headers["x-medecin-id"] == "M003"
+    assert client.get("/auth/verify", headers={"X-Original-URI": "/teleconsultation/hubs/salle?id=Zx9"}).status_code == 401
 
 
 @pytest.mark.parametrize("jeton", [

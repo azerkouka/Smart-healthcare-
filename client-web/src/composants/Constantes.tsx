@@ -270,7 +270,7 @@ export function PanneauConstantes({ mesures, fenetreSecondes = 180, compact = fa
 
 /** Ajoute une mesure à une série en évitant les doublons et en bornant la taille. */
 export function ajouterMesure(serie: Mesure[], m: Mesure, max = 600): Mesure[] {
-  // Les horodatages viennent de sources différentes (GraphQL, SSE, Socket.IO) : on compare des instants, pas des chaînes
+  // Les horodatages viennent de sources différentes (GraphQL, SSE, SignalR) : on compare des instants, pas des chaînes
   const t = (x: Mesure) => new Date(x.horodatage).getTime();
   const dernier = serie[serie.length - 1];
   if (dernier && t(m) <= t(dernier)) {

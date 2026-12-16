@@ -6,7 +6,7 @@ info:
     Cycle de vie des téléconsultations : PLANIFIEE → EN_COURS → TERMINEE.
 
     * PLANIFIEE → EN_COURS : automatique quand les deux participants (MEDECIN et PATIENT)
-      ont rejoint la salle Socket.IO.
+      ont rejoint la salle (hub SignalR).
     * EN_COURS → TERMINEE : `POST /{id}/terminer` par le médecin. La durée est calculée
       entre l'entrée en EN_COURS et la fin.
     * Le médecin peut terminer une téléconsultation PLANIFIEE si le patient ne s'est jamais
@@ -43,7 +43,7 @@ paths:
   /teleconsultation/api/teleconsultations:
     post:
       summary: Créer une téléconsultation (MEDECIN, ADMIN ou SYSTEME)
-      description: Crée la téléconsultation et notifie le médecin et le patient (namespace Socket.IO `/notifications`).
+      description: Crée la téléconsultation et notifie le médecin et le patient (hub SignalR `/notifications`).
       parameters:
         - name: Idempotency-Key
           in: header

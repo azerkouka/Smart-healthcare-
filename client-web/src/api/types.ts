@@ -44,7 +44,7 @@ export interface BrouillonCompteRendu {
   source: 'IA_LOCALE' | 'MODELE_TEXTE'; modele?: string; avertissement: string; dureeMs: number;
 }
 
-// --- Mesures de constantes (gRPC relayé en SSE ou Socket.IO) -----------------------------
+// --- Mesures de constantes (gRPC relayé en SSE ou SignalR) -----------------------------
 export interface Mesure {
   patientId?: string;
   horodatage: string;

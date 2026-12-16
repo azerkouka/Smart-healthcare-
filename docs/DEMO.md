@@ -11,7 +11,7 @@ Le cahier des charges demande un script de **10 minutes** qui montre **chaque pr
 |---|---|---|
 | 0:00 → 1:00 | 0. Présentation de l'architecture | les 5 protocoles (schéma) |
 | 1:00 → 4:00 | 1. Urgence vitale : **workflow A** | **gRPC** (capteur → alerte, courbes), **SOAP** (droits CNAM, feuille de soins), **REST** (ambulance, RDV d'urgence), **GraphQL** (subscription, tableau de bord) |
-| 4:00 → 8:30 | 2. Pré-alerte et téléconsultation : **workflow B** | **WebSocket** (Socket.IO : notifications, signalisation), **WebRTC** (vidéo P2P), **REST** (RDV, téléconsultation), **SOAP** (couverture de l'acte), **GraphQL** (compte rendu) |
+| 4:00 → 8:30 | 2. Pré-alerte et téléconsultation : **workflow B** | **WebSocket** (SignalR : notifications, signalisation), **WebRTC** (vidéo P2P), **REST** (RDV, téléconsultation), **SOAP** (couverture de l'acte), **GraphQL** (compte rendu) |
 | 8:30 → 9:30 | 3. Contrats et qualité | WSDL/XSD, OpenAPI, SDL, `.proto`, AsyncAPI |
 | 9:30 → 10:00 | Conclusion | — |
 | bonus | 4. Résilience (si le jury le demande ou s'il reste du temps) | disjoncteur, santé des services |
@@ -120,7 +120,7 @@ Un **seul navigateur** (Chrome ou Edge), **3 onglets** sur `http://localhost:808
    - **onglet 1** : WF-B est **En attente** à l'étape 7, « En attente de la fin de la téléconsultation » (WebSocket) ;
    - **onglet 3** (patient) : la même notification ; la téléconsultation apparaît dans « Mes téléconsultations », et le rendez-vous réservé en **REST** dans « Prochains rendez-vous ».
 
-   > « L'orchestrateur a choisi le médecin traitant, vérifié en SOAP que la téléconsultation est remboursée, réservé un créneau en REST, créé la téléconsultation ; le service 5 a prévenu le médecin et le patient par Socket.IO. Le workflow attend maintenant la fin de l'appel. »
+   > « L'orchestrateur a choisi le médecin traitant, vérifié en SOAP que la téléconsultation est remboursée, réservé un créneau en REST, créé la téléconsultation ; le service 5 a prévenu le médecin et le patient par SignalR (service écrit en C#). Le workflow attend maintenant la fin de l'appel. »
 4. **Onglet 2** : cliquer sur **Rejoindre la salle**. **Onglet 3** : cliquer aussi sur **Rejoindre la salle** (ou **Rejoindre** dans la liste). La vidéo s'établit, et les **constantes du patient** défilent pendant l'appel (SpO₂ autour de 92 %).
    > « La vidéo passe directement d'un navigateur à l'autre en WebRTC ; le serveur ne sert qu'à la signalisation. Les constantes arrivent en direct, relayées depuis le flux gRPC. »
 5. **Onglet 2** : écrire des notes rapides, par exemple :
@@ -143,7 +143,7 @@ Un **seul navigateur** (Chrome ou Edge), **3 onglets** sur `http://localhost:808
 1. **VS Code**, dossier `contracts/` : montrer un fichier par protocole (WSDL, OpenAPI, `.graphql`, `.proto`, AsyncAPI).
    > « Les contrats sont écrits d'abord, et sont la source unique de vérité : le code Java est généré depuis l'XSD, les stubs gRPC depuis le `.proto`, et les tests vérifient que chaque service expose exactement son contrat. »
 2. Annoncer les chiffres :
-   > « 362 tests unitaires ; les 2 workflows testés avec des mocks, puis avec les vrais services, branches d'erreur comprises ; 54 requêtes Postman avec 87 assertions ; 29 vérifications dans un vrai navigateur, dont un appel vidéo réel. Tout se lance avec Docker seul, et la plateforme démarre avec une seule commande : `docker compose up --build`. »
+   > « 370 tests unitaires ; les 2 workflows testés avec des mocks, puis avec les vrais services, branches d'erreur comprises ; 54 requêtes Postman avec 87 assertions ; 29 vérifications dans un vrai navigateur, dont un appel vidéo réel. Tout se lance avec Docker seul, et la plateforme démarre avec une seule commande : `docker compose up --build`. »
 
 ### Conclusion (30 s)
 
@@ -207,11 +207,11 @@ Durée : 2 à 6 s par commande (la commande gRPC lance un conteneur grpcurl).
 | Question | Réponse courte |
 |---|---|
 | Pourquoi SOAP pour le dossier et la CNAM ? | Échange institutionnel : contrat strict validé par XSD, erreurs typées (SOAP Faults), standard des organismes d'assurance |
-| Pourquoi gRPC pour la télémétrie ? | Flux continus et compacts sur HTTP/2, les 3 types de streaming, un contrat `.proto` partagé par Python et Node |
+| Pourquoi gRPC pour la télémétrie ? | Flux continus et compacts sur HTTP/2, les 3 types de streaming, un contrat `.proto` partagé par Python, Node et C# |
 | Pourquoi GraphQL pour le tableau de bord ? | Le médecin choisit ses champs ; une seule requête agrège 4 sources ; DataLoader évite le problème N+1 ; subscriptions pour le temps réel |
 | Pourquoi pas l'IA pour orchestrer ? | Un workflow médical doit être **déterministe, testable et traçable**. L'IA ne fait que rédiger un brouillon, relu par le médecin |
 | Que se passe-t-il si un service tombe pendant un workflow ? | Les erreurs passagères sont rejouées (3 tentatives) ; les erreurs métier suivent la règle de l'étape (continuer, compenser, échouer) ; chaque étape est enregistrée avant d'être exécutée, ce qui permet la reprise après redémarrage |
-| Une ambulance peut-elle partir deux fois ? | Non : anti-rafale de 60 s, un seul workflow actif par patient, et des clés d'idempotence sur les appels |
+| Une ambulance peut-elle partir deux fois ? | Non : **une seule intervention par épisode de crise** (les rappels du capteur toutes les 60 s sont reconnus comme la même crise), un seul workflow actif par patient, et des clés d'idempotence sur les appels. Si l'intervention a échoué, le rappel suivant la relance |
 | Comment est gérée la sécurité ? | JWT à 3 rôles ; contrôle par la Gateway **et** par chaque service ; un patient ne voit que ses données ; une base par service |
 | Est-ce prêt pour la production ? | Pas encore : HTTPS, secrets imposés, ports internes fermés, serveur TURN, sauvegardes et supervision manquent. C'est listé dans le README, § 9 |
 | Comment testez-vous les contrats ? | `./scripts/valider-contrats.sh` valide les 7 fichiers ; les tests de chaque service comparent le code au contrat (`docs/TESTER-LES-CONTRATS.md`) |
@@ -223,7 +223,7 @@ Durée : 2 à 6 s par commande (la commande gRPC lance un conteneur grpcurl).
 | Problème | Solution |
 |---|---|
 | Page inaccessible, `docker` ne répond pas | `.\scripts\demo.ps1 preparer -GarderDonnees` (≈ 2 min) |
-| Une alerte ne déclenche rien | `.\scripts\demo.ps1 etat`. Un workflow **« EN_ATTENTE »** d'une répétition bloque le patient : `.\scripts\demo.ps1 nettoyer`. Sinon, attendre 60 s (anti-rafale) ou utiliser un autre patient (`chute`) |
+| Une alerte ne déclenche rien | `.\scripts\demo.ps1 etat`. Un workflow **« EN_ATTENTE »** d'une répétition bloque le patient : `.\scripts\demo.ps1 nettoyer`. Sinon, attendre 2 min 30 entre deux crises du même patient (au-delà, c'est une nouvelle crise) ou utiliser un autre patient (`chute`) |
 | La notification de téléconsultation n'apparaît pas | onglet 3 → **Accueil** : la téléconsultation est dans la liste, avec **Rejoindre** |
 | Caméra refusée ou occupée | continuer en audio ou en réception seule (prévu par l'application) |
 | Une page affiche « session expirée » | se reconnecter : le jeton dure 8 h |

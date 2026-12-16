@@ -47,13 +47,15 @@ def _probleme(statut: int, code: str, titre: str, detail: str, entetes: dict | N
 
 
 def _jeton_de_la_requete(request: Request) -> str | None:
-    """Authorization: Bearer …, ou paramètre ?token= : les WebSocket et EventSource du navigateur
-    ne peuvent pas envoyer d'en-tête. Derrière la Gateway, l'URI d'origine arrive dans X-Original-URI."""
+    """Authorization: Bearer …, ou paramètre ?token= / ?access_token= (convention SignalR) : les WebSocket
+    et EventSource du navigateur ne peuvent pas envoyer d'en-tête. Derrière la Gateway, l'URI d'origine
+    arrive dans X-Original-URI."""
     entete = request.headers.get("authorization", "")
     if entete.lower().startswith("bearer "):
         return entete[7:].strip()
     uri = request.headers.get("x-original-uri") or str(request.url)
-    return (parse_qs(urlsplit(uri).query).get("token") or [None])[0]
+    parametres = parse_qs(urlsplit(uri).query)
+    return (parametres.get("token") or parametres.get("access_token") or [None])[0]
 
 
 def creer_application(database_url: str | None = None, secret: str | None = None) -> FastAPI:

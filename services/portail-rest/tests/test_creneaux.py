@@ -63,3 +63,26 @@ def test_date_invalide_refusee(client):
 def test_medecins(client):
     r = client.get("/api/medecins", params={"teleconsultation": "true"})
     assert [m["id"] for m in r.json()] == ["M001", "M002", "M003", "M005"]
+
+
+def test_planning_glissant_au_dela_des_14_premiers_jours(client, horloge):
+    """Le planning créé au premier démarrage s'épuise au bout de 14 jours : il doit être prolongé."""
+    from app import seed
+    assert creneaux_libres(client, medecinId="M003", date="2026-12-14") == []      # hors de la fenêtre initiale
+    horloge.avancer(days=20)                                                         # dimanche 13 décembre
+    with client.app.state.sessions() as session:
+        crees = seed.completer_planning(session, horloge.maintenant())
+        assert crees > 0
+        assert seed.completer_planning(session, horloge.maintenant()) == 0          # idempotent : rien en double
+    assert len(creneaux_libres(client, medecinId="M003", date="2026-12-14")) == 16  # lundi : 8 h-12 h et 13 h-17 h
+    assert creneaux_libres(client, medecinId="M003", date="2026-12-19") == []       # samedi : pas de consultation
+    assert len(creneaux_libres(client, medecinId="M004", date="2026-12-19")) == 24  # l'urgentiste travaille 7 j / 7
+
+
+def test_planning_complete_sans_toucher_aux_jours_existants(client):
+    """Un jour déjà planifié (avec ses réservations) n'est jamais régénéré."""
+    from app import seed
+    avant = creneaux_libres(client, medecinId="M003", date="2026-11-24")
+    with client.app.state.sessions() as session:
+        assert seed.completer_planning(session, client.app.state.horloge.maintenant()) == 0
+    assert creneaux_libres(client, medecinId="M003", date="2026-11-24") == avant     # le 9 h réservé reste exclu

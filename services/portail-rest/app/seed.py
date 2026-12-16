@@ -2,7 +2,8 @@
 
 Exécuté au démarrage, uniquement si la base est vide. Toutes les dates sont relatives
 à l'horloge du service : le planning est toujours « à partir d'aujourd'hui », quel que
-soit le jour de la démonstration.
+soit le jour de la démonstration. Le planning est ensuite prolongé chaque heure
+(completer_planning) : il couvre toujours les 14 prochains jours.
 """
 from __future__ import annotations
 
@@ -77,24 +78,56 @@ def _jour_ouvre(jour: date) -> date:
     return jour
 
 
-def _generer_planning(aujourdhui: date) -> list[Creneau]:
+def _creneaux_du_jour(medecin_id: str, specialite: str, jour: date) -> list[Creneau]:
+    """Planning type d'un médecin pour une journée."""
+    if specialite == "URGENCES":
+        plages = [(8, 20)]                               # urgences : 7 j / 7, 8 h – 20 h
+    elif jour.weekday() < 5:
+        plages = [(8, 12), (13, 17)]                     # consultations : jours ouvrés, pause de midi
+    else:
+        return []
     creneaux = []
-    for decalage in range(JOURS_PLANNING):
-        jour = aujourdhui + timedelta(days=decalage)
-        for medecin_id, *_, specialite, _tlc in MEDECINS:
-            if specialite == "URGENCES":
-                plages = [(8, 20)]                       # urgences : 7 j / 7, 8 h – 20 h
-            elif jour.weekday() < 5:
-                plages = [(8, 12), (13, 17)]             # consultations : jours ouvrés, pause de midi
-            else:
-                continue
-            for debut_h, fin_h in plages:
-                instant = _instant(jour, debut_h)
-                while instant < _instant(jour, fin_h):
-                    creneaux.append(Creneau(medecin_id=medecin_id, debut=instant, fin=instant + DUREE_CRENEAU,
-                                            statut="LIBRE", hors_planning=False))
-                    instant += DUREE_CRENEAU
+    for debut_h, fin_h in plages:
+        instant = _instant(jour, debut_h)
+        while instant < _instant(jour, fin_h):
+            creneaux.append(Creneau(medecin_id=medecin_id, debut=instant, fin=instant + DUREE_CRENEAU,
+                                    statut="LIBRE", hors_planning=False))
+            instant += DUREE_CRENEAU
     return creneaux
+
+
+def _generer_planning(aujourdhui: date) -> list[Creneau]:
+    return [c for decalage in range(JOURS_PLANNING) for medecin_id, *_, specialite, _tlc in MEDECINS
+            for c in _creneaux_du_jour(medecin_id, specialite, aujourdhui + timedelta(days=decalage))]
+
+
+def _jour_local(instant: datetime) -> date:
+    """Jour calendaire dans le fuseau du service (SQLite rend des dates sans fuseau)."""
+    return (instant.astimezone(FUSEAU) if instant.tzinfo else instant).date()
+
+
+def completer_planning(session: Session, maintenant: datetime) -> int:
+    """Planning glissant : crée les créneaux manquants des JOURS_PLANNING prochains jours.
+
+    Sans cela, le planning créé au premier démarrage s'épuise au bout de 14 jours. Un jour
+    déjà planifié pour un médecin n'est jamais retouché (créneaux réservés compris).
+    Retourne le nombre de créneaux créés.
+    """
+    aujourdhui = maintenant.astimezone(FUSEAU).date()
+    medecins = {m.id: m.specialite for m in session.scalars(select(Medecin))}
+    if not medecins:
+        return 0                                         # base non initialisée : rien à compléter
+    deja = {(c.medecin_id, _jour_local(c.debut)) for c in session.scalars(
+        select(Creneau).where(Creneau.debut >= _instant(aujourdhui, 0), Creneau.hors_planning.is_(False)))}
+    nouveaux = [c for decalage in range(JOURS_PLANNING) for medecin_id, specialite in medecins.items()
+                if (medecin_id, aujourdhui + timedelta(days=decalage)) not in deja
+                for c in _creneaux_du_jour(medecin_id, specialite, aujourdhui + timedelta(days=decalage))]
+    if nouveaux:
+        session.add_all(nouveaux)
+        session.commit()
+        journal.info("Planning complété : %d créneaux ajoutés jusqu'au %s", len(nouveaux),
+                     aujourdhui + timedelta(days=JOURS_PLANNING - 1))
+    return len(nouveaux)
 
 
 def initialiser(session: Session, maintenant: datetime) -> bool:

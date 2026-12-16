@@ -4,7 +4,7 @@ C'est l'interface de la plateforme pour les trois rôles. Elle est servie **derr
 
 **Stack**
 - React 19.3, react-router 8.5, TypeScript 5.9, Vite 8.3 ;
-- socket.io-client 4.8, pour la signalisation et les notifications ;
+- @microsoft/signalr 10, pour la signalisation et les notifications (hubs SignalR du service 5, en C#) ;
 - graphql-ws 6.4, pour les subscriptions.
 
 Il n'y a ni framework CSS ni bibliothèque de graphiques : les courbes sont tracées en SVG à la main.
@@ -17,14 +17,14 @@ Il n'y a ni framework CSS ni bibliothèque de graphiques : les courbes sont trac
 | Patient | Accueil : téléconsultations à rejoindre, prochains rendez-vous, constantes du capteur en direct | S5 REST, S2 REST, orchestrateur SSE |
 | Patient | Rendez-vous : réservation d'un créneau libre (`Idempotency-Key`), liste, annulation | S2 REST |
 | Patient | Ordonnances, profil (coordonnées modifiables) | S2 REST |
-| Patient, Médecin | **Salle de téléconsultation** : vidéo pair à pair, constantes pendant l'appel | S5 Socket.IO (`/salle`) + WebRTC |
+| Patient, Médecin | **Salle de téléconsultation** : vidéo pair à pair, constantes pendant l'appel | S5 SignalR (hub `/salle`) + WebRTC |
 | Médecin | Tableau de bord : effectifs par risque, liste filtrable (risque, service, recherche), **alertes en temps réel**, acquittement | S3 GraphQL (query, subscription, mutation) |
 | Médecin | Dossier patient : toutes les sources en une requête, **courbes en direct** et démarrage d'une téléconsultation | S3 GraphQL, orchestrateur SSE (pont gRPC), S5 REST |
 | Médecin | Salle : notes, **brouillon par IA locale** (à relire), décision, clôture | S5 REST |
 | Admin | Workflows en direct : état de chaque étape (réussie, en cours, échec, ignorée, compensée), protocole, tentatives, échanges ; déclenchement manuel | orchestrateur REST + SSE |
 | Admin | Santé : `/health` de chaque service, latence, détails | orchestrateur (`/orchestrator/sante`) |
 
-Les **notifications temps réel** (namespace Socket.IO `/notifications`) préviennent le patient et le médecin dès qu'une téléconsultation est planifiée, par exemple par le workflow B. La notification contient un bouton « Rejoindre la salle ».
+Les **notifications temps réel** (hub SignalR `/notifications`) préviennent le patient et le médecin dès qu'une téléconsultation est planifiée, par exemple par le workflow B. La notification contient un bouton « Rejoindre la salle ».
 
 ## Authentification
 
@@ -32,7 +32,7 @@ Les **notifications temps réel** (namespace Socket.IO `/notifications`) prévie
 - Il est envoyé :
   - en en-tête `Authorization` pour les appels HTTP ;
   - en `?token=` pour EventSource et les WebSocket, qui ne peuvent pas envoyer d'en-tête ;
-  - dans `auth.token` pour Socket.IO.
+  - par `accessTokenFactory` pour SignalR (en-tête à la négociation, `?access_token=` pour le WebSocket).
 - Un 401 ou l'expiration du jeton ramène à la connexion.
 - Un lien de téléconsultation ouvert sans session est conservé : on y revient après la connexion.
 - Les routes sont gardées par rôle. Les services revérifient le jeton : la garde n'est qu'un confort d'interface.
@@ -55,7 +55,7 @@ Les **notifications temps réel** (namespace Socket.IO `/notifications`) prévie
 Le protocole est décrit dans [`contracts/asyncapi/teleconsultation.asyncapi.yaml`](../contracts/asyncapi/teleconsultation.asyncapi.yaml) et mis en œuvre dans [`src/hooks/useSalle.ts`](src/hooks/useSalle.ts).
 
 - Le **médecin crée l'offre** lorsque le patient est présent (`joined.pairPresent` ou `peer-joined`) ; le patient répond. Les candidats ICE arrivant avant la description distante sont mis en file.
-- `peer-left` : nouvelle `RTCPeerConnection` et attente du retour du pair. Socket.IO se reconnecte seul et renvoie `join`.
+- `peer-left` : nouvelle `RTCPeerConnection` et attente du retour du pair. SignalR se reconnecte seul (`withAutomaticReconnect`) et le client renvoie `join` (`onreconnected`).
 - Sans caméra, l'appel passe en audio seul ; sans micro non plus, en réception seule. L'appel reste possible dans tous les cas.
 
 ## Lancer

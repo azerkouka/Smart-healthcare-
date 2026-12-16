@@ -1,33 +1,38 @@
 asyncapi: 3.0.0
 info:
   title: Service 5 — Téléconsultation (signalisation WebRTC & constantes temps réel)
-  version: 1.0.0
+  version: 2.0.0
   description: |
-    Événements Socket.IO du service de téléconsultation. Le document décrit le point de vue
-    du **serveur** : `receive` = événement émis par le navigateur, `send` = événement émis
-    par le serveur.
+    Événements temps réel du service de téléconsultation (C# / ASP.NET Core **SignalR**). Le document
+    décrit le point de vue du **serveur** : `receive` = méthode de hub appelée par le navigateur
+    (`connection.invoke('join', …)`), `send` = événement émis par le serveur (`connection.on('vitals', …)`).
 
-    * Transport : Socket.IO v4, chemin `/teleconsultation/socket.io`, via la Gateway (upgrade WebSocket).
-    * Authentification : le JWT est passé dans la poignée de main (`io(url, { auth: { token } })`)
-      ou dans le paramètre de requête `token`, car un navigateur ne peut pas ajouter d'en-tête à un WebSocket.
+    * Transport : SignalR, protocole de hub JSON sur WebSocket, via la Gateway (upgrade WebSocket).
+      Négociation `POST <hub>/negotiate`, puis WebSocket `<hub>?id=<jeton de connexion>`.
+    * Authentification : le JWT est fourni par `accessTokenFactory` ; le client SignalR l'envoie en
+      `Authorization: Bearer` à la négociation et dans le paramètre `access_token` à l'ouverture du
+      WebSocket (un navigateur ne peut pas ajouter d'en-tête à un WebSocket). Sans jeton valide : 401 ;
+      rôle autre que MEDECIN ou PATIENT : 403 (dès la négociation).
     * Le média (audio et vidéo) ne transite **jamais** par le serveur : il circule en P2P entre
       navigateurs (WebRTC, STUN public par défaut, TURN coturn optionnel).
     * Une salle accepte 2 participants au maximum, un par rôle. Le MEDECIN est l'initiateur :
       il crée l'offre SDP.
+    * Version 2.0.0 : passage de Socket.IO (Node.js) à SignalR (.NET). Les noms et les charges utiles
+      des messages sont inchangés ; seuls le transport et les adresses changent.
 defaultContentType: application/json
 
 servers:
   gateway:
-    host: localhost:8080
-    pathname: /teleconsultation/socket.io
+    host: localhost:8088
+    pathname: /teleconsultation/hubs
     protocol: ws
-    description: Socket.IO via l'API Gateway Nginx
+    description: Hubs SignalR via l'API Gateway Nginx (port GATEWAY_PORT, 8088 dans ce déploiement)
 
 channels:
   salle:
     address: /salle
-    title: Salle de téléconsultation (namespace Socket.IO)
-    description: Une room Socket.IO par téléconsultation (`tlc:<id>`).
+    title: Salle de téléconsultation (hub SignalR /teleconsultation/hubs/salle)
+    description: Un groupe SignalR par téléconsultation (`tlc:<id>`).
     messages:
       join: { $ref: '#/components/messages/join' }
       joined: { $ref: '#/components/messages/joined' }
@@ -39,11 +44,15 @@ channels:
       callEnded: { $ref: '#/components/messages/callEnded' }
       vitals: { $ref: '#/components/messages/vitals' }
       erreur: { $ref: '#/components/messages/erreur' }
+      identite: { $ref: '#/components/messages/identite' }
+      identiteReponse: { $ref: '#/components/messages/identiteReponse' }
   notifications:
     address: /notifications
-    title: Notifications utilisateur (namespace Socket.IO)
-    description: À la connexion, le serveur place le socket dans la room `user:<patientId|medecinId>` déduite du JWT.
+    title: Notifications utilisateur (hub SignalR /teleconsultation/hubs/notifications)
+    description: À la connexion, le serveur place la connexion dans le groupe `user:<patientId|medecinId>` déduit du JWT.
     messages:
+      identite: { $ref: '#/components/messages/identite' }
+      identiteReponse: { $ref: '#/components/messages/identiteReponse' }
       teleconsultationPlanifiee: { $ref: '#/components/messages/teleconsultationPlanifiee' }
       teleconsultationTerminee: { $ref: '#/components/messages/teleconsultationTerminee' }
 
@@ -51,7 +60,10 @@ operations:
   rejoindreSalle:
     action: receive
     channel: { $ref: '#/channels/salle' }
-    summary: Un participant demande à entrer dans la salle.
+    summary: Un participant demande à entrer dans la salle (méthode de hub `join`).
+    description: |
+      La valeur de retour de l'invocation est l'accusé `{ ok: true, …joined }` ou `{ ok: false, erreur }` ;
+      le serveur émet aussi l'événement `joined` (ou `erreur`) vers l'appelant.
     messages: [ { $ref: '#/channels/salle/messages/join' } ]
     reply:
       channel: { $ref: '#/channels/salle' }
@@ -88,7 +100,7 @@ operations:
   pousserConstantes:
     action: send
     channel: { $ref: '#/channels/salle' }
-    summary: Constantes du patient (~1/s) issues du stream gRPC SuivreConstantes ou du simulateur de repli.
+    summary: Constantes du patient (~1/s) issues du stream gRPC SuivreConstantes (client .NET généré du .proto) ou du simulateur de repli.
     messages: [ { $ref: '#/channels/salle/messages/vitals' } ]
   signalerErreur:
     action: send
@@ -103,6 +115,25 @@ operations:
     action: send
     channel: { $ref: '#/channels/notifications' }
     messages: [ { $ref: '#/channels/notifications/messages/teleconsultationTerminee' } ]
+  demanderIdentiteSalle:
+    action: receive
+    channel: { $ref: '#/channels/salle' }
+    summary: « Qui suis-je ? » (méthode de hub `identite`).
+    description: |
+      Rôle et identifiant déduits du JWT. SignalR traite les appels d'une connexion dans l'ordre, après
+      l'ouverture de session : la réponse garantit que les abonnements de la connexion sont actifs.
+    messages: [ { $ref: '#/channels/salle/messages/identite' } ]
+    reply:
+      channel: { $ref: '#/channels/salle' }
+      messages: [ { $ref: '#/channels/salle/messages/identiteReponse' } ]
+  demanderIdentiteNotifications:
+    action: receive
+    channel: { $ref: '#/channels/notifications' }
+    summary: « Qui suis-je ? » sur le hub des notifications (abonnement `user:<id>` garanti actif).
+    messages: [ { $ref: '#/channels/notifications/messages/identite' } ]
+    reply:
+      channel: { $ref: '#/channels/notifications' }
+      messages: [ { $ref: '#/channels/notifications/messages/identiteReponse' } ]
 
 components:
   messages:
@@ -158,6 +189,7 @@ components:
               de: { type: string, enum: [MEDECIN, PATIENT] }
     leave:
       name: leave
+      title: Quitter la salle (méthode de hub sans argument)
       payload:
         type: object
         properties:
@@ -218,6 +250,20 @@ components:
           motif: { type: string }
           lien: { type: string, description: 'Lien propre au destinataire (patient ou médecin)' }
           creeLe: { type: string, format: date-time }
+    identite:
+      name: identite
+      title: Qui suis-je ? (méthode de hub sans argument)
+      payload:
+        type: object
+    identiteReponse:
+      name: identite
+      title: Identité déduite du JWT
+      payload:
+        type: object
+        required: [role, id]
+        properties:
+          role: { type: string, enum: [MEDECIN, PATIENT] }
+          id: { type: string, example: P002 }
     teleconsultationTerminee:
       name: teleconsultation-terminee
       payload:

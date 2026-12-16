@@ -1,8 +1,8 @@
-// Notifications temps réel du service 5 (namespace Socket.IO /notifications) : un patient ou un médecin
+// Notifications temps réel du service 5 (hub SignalR /teleconsultation/hubs/notifications) : un patient ou un médecin
 // est prévenu dès qu'une téléconsultation le concernant est planifiée (par exemple par le workflow B).
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router';
-import { io } from 'socket.io-client';
+import { HttpTransportType, HubConnectionBuilder, LogLevel } from '@microsoft/signalr';
 import { jetonCourant } from '../api/jeton';
 import { useSession } from '../api/session';
 import { LIBELLES_DECISION } from '../api/format';
@@ -34,17 +34,22 @@ export function FournisseurNotifications({ children }: { children: ReactNode }) 
 
   useEffect(() => {
     if (!utilisateur || utilisateur.role === 'ADMIN') return;
-    const jeton = jetonCourant() ?? '';
-    const socket = io('/notifications', {
-      path: '/teleconsultation/socket.io', transports: ['websocket'], auth: { token: jeton }, query: { token: jeton },
-    });
-    socket.on('teleconsultation-planifiee', (n: { teleconsultationId: string; motif: string; lien: string }) => {
+    const connexion = new HubConnectionBuilder()
+      .withUrl('/teleconsultation/hubs/notifications', {
+        accessTokenFactory: () => jetonCourant() ?? '', transport: HttpTransportType.WebSockets,
+      })
+      .withAutomaticReconnect()
+      .configureLogging(LogLevel.Warning)
+      .build();
+    connexion.on('teleconsultation-planifiee', (n: { teleconsultationId: string; motif: string; lien: string }) => {
       notifier({ titre: 'Téléconsultation planifiée', texte: `${n.teleconsultationId} : ${n.motif}`, lien: cheminLocal(n.lien) });
     });
-    socket.on('teleconsultation-terminee', (n: { teleconsultationId: string; decision: string }) => {
+    connexion.on('teleconsultation-terminee', (n: { teleconsultationId: string; decision: string }) => {
       notifier({ titre: 'Téléconsultation terminée', texte: `${n.teleconsultationId} : ${LIBELLES_DECISION[n.decision] ?? n.decision}` });
     });
-    return () => { socket.close(); };
+    // Notifications non essentielles : un échec de connexion est simplement ignoré (l'API REST reste la source)
+    void connexion.start().catch(() => {});
+    return () => { void connexion.stop(); };
   }, [utilisateur, notifier]);
 
   const valeur = useMemo(() => ({ notifier, derniereNotification }), [notifier, derniereNotification]);

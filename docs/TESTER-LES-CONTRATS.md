@@ -45,7 +45,7 @@ Le code des validateurs est dans [`scripts/contrats/`](../scripts/contrats/) : P
 | S2 REST | l'OpenAPI générée par FastAPI a **exactement les mêmes opérations** que le contrat ; chaque type de réponse et d'erreur est validé contre les schémas du contrat | `tests/test_contrat_openapi.py` |
 | S3 GraphQL | le SDL est chargé tel quel ; le schéma **exposé par introspection** est comparé **à l'identique** au fichier du contrat | `tests/dashboard.test.js` (« Contrat et transport ») |
 | S4 gRPC | stubs **générés** depuis le `.proto` au build ; les tests passent par un vrai serveur gRPC | `tests/test_serveur_grpc.py` |
-| S5 Téléconsultation | toutes les opérations OpenAPI existent ; les messages Socket.IO sont validés contre les schémas AsyncAPI | `tests/api.test.js`, `tests/aides.js` (`conformeAsyncApi`) |
+| S5 Téléconsultation | toutes les opérations OpenAPI existent ; les messages SignalR sont validés contre les schémas AsyncAPI | `tests/api.test.js`, `tests/aides.js` (`conformeAsyncApi`) |
 | Orchestrateur | client SOAP **construit depuis le WSDL du contrat** (zeep) ; stubs gRPC générés depuis le `.proto` | `app/clients/dpi_soap.py` |
 
 **Pour montrer qu'un test détecte un écart** : modifier temporairement un contrat, puis relancer les tests du service. Cette expérience a été faite :

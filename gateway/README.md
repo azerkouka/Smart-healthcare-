@@ -4,7 +4,7 @@ La Gateway est le **seul point d'entrée** de la plateforme (port **8080**). Ell
 - route chaque préfixe vers son service, **sans réécriture d'URL** ;
 - vérifie le **JWT** avant de transmettre la requête ;
 - centralise le **CORS** ;
-- relaie les **WebSocket** (Socket.IO, subscriptions GraphQL) et les **Server-Sent Events**.
+- relaie les **WebSocket** (SignalR, subscriptions GraphQL) et les **Server-Sent Events**.
 
 **Image** : `nginx:1.30.8-alpine` (branche stable). **Configuration** : [`nginx.conf`](nginx.conf) et [`snippets/`](snippets/).
 
@@ -17,7 +17,7 @@ La Gateway est le **seul point d'entrée** de la plateforme (port **8080**). Ell
 | `/soap/` | dpi-soap:8081 | JWT | |
 | `/api/` | portail-rest:8082 | JWT | |
 | `/graphql` | dashboard-graphql:4000 | JWT | WebSocket (subscriptions), jeton en `?token=` |
-| `/teleconsultation/` | teleconsultation:3000 | JWT | Socket.IO (WebSocket), jeton en `?token=` ou `auth.token` |
+| `/teleconsultation/` | teleconsultation:3000 | JWT | SignalR (WebSocket), jeton en `Authorization` (négociation) puis `?access_token=` |
 | `/orchestrator/health` | orchestrateur:8000 | public | supervision |
 | `/orchestrator/` | orchestrateur:8000 | JWT | **SSE** : `proxy_buffering off`, jeton en `?token=` |
 | `/health` | (Gateway) | public | santé de la Gateway |
@@ -80,7 +80,7 @@ Un scénario de **33 vérifications** a été exécuté à travers la Gateway, a
 - la connexion avec les 3 rôles ;
 - les refus 401 et 403 ;
 - l'isolation des patients en REST, SOAP et GraphQL ;
-- les WebSocket GraphQL et Socket.IO ;
+- les WebSocket GraphQL et SignalR ;
 - les flux SSE (premier événement reçu en 15 ms, preuve de l'absence de mise en tampon) ;
 - le CORS ;
 - le contournement de la Gateway ;

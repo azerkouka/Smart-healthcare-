@@ -7,6 +7,9 @@ __pycache__/
 node_modules/
 dist/
 target/
+# Sorties de compilation .NET (service 5)
+bin/
+obj/
 .idea/
 .vscode/
 *.log

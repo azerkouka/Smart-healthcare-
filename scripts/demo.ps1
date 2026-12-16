@@ -329,7 +329,7 @@ switch ($Action) {
             $d = if ($_.dureeSecondes) { "$($_.dureeSecondes) s" } else { '—' }
             Ecrire ("  {0}  {1}  {2,-10} décision {3,-26} durée {4}" -f $_.id, $_.patientId, $_.statut, $(if ($_.decision) { $_.decision } else { '—' }), $d)
         }
-        Ecrire "`nSignalisation WebRTC et notifications (Socket.IO) : contracts\asyncapi\teleconsultation.asyncapi.yaml" DarkGray
+        Ecrire "`nSignalisation WebRTC et notifications (SignalR) : contracts\asyncapi\teleconsultation.asyncapi.yaml" DarkGray
         Ecrire 'Vidéo : à montrer dans le navigateur (workflow B, .\scripts\demo.ps1 desaturation)' DarkGray
     }
 }

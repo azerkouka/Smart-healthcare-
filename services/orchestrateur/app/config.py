@@ -30,6 +30,12 @@ class Config:
     ecoute_alertes: bool = True
     # Workflow B : délai maximal d'attente de la fin de la téléconsultation
     delai_attente_appel_s: int = 7200
+    # Crise qui dure : la télémétrie rappelle l'alerte ROUGE toutes les 60 s (anti-rafale). Des alertes espacées de
+    # moins de `fenetre_episode_s` forment UN épisode : une seule intervention (ambulance) par épisode réussi.
+    # Après un retour à la normale (plus d'alerte pendant ce délai), une nouvelle crise relance bien le workflow A.
+    fenetre_episode_s: int = 150
+    # Plafond de sécurité : au-delà, même au sein d'un épisode, une nouvelle intervention est possible
+    delai_rearmement_a_s: int = 1800
     # Nouvelles tentatives des erreurs transitoires : 1 essai + 3 nouvelles tentatives
     delais_tentatives_s: tuple[float, ...] = (0.5, 1.0, 2.0)
     delai_appel_s: float = 10.0
@@ -51,6 +57,8 @@ class Config:
             adresse_telemetrie=e("TELEMETRIE_ADDR", "localhost:50051"),
             ecoute_alertes=e("ECOUTE_ALERTES", "true").lower() == "true",
             delai_attente_appel_s=int(e("DELAI_ATTENTE_APPEL_S", "7200")),
+            fenetre_episode_s=int(e("FENETRE_EPISODE_S", "150")),
+            delai_rearmement_a_s=int(e("DELAI_REARMEMENT_A_S", "1800")),
             medecin_urgentiste=e("MEDECIN_URGENTISTE", "M004"),
             urls_sante={
                 "dpi-soap": e("SANTE_DPI", "http://localhost:8081/health"),

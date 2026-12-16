@@ -4,7 +4,7 @@
 //   - le serveur de télémétrie (Python / grpcio)
 //   - le capteur IoT virtuel (Python, client streaming)
 //   - l'orchestrateur (Python, abonné à SurveillerAlertes / SuivreConstantes)
-//   - le service de téléconsultation (Node.js, abonné à SuivreConstantes)
+//   - le service de téléconsultation (C# / .NET, abonné à SuivreConstantes)
 //   - le tableau de bord GraphQL (Node.js, appels unaires de consolidation)
 // =============================================================================
 syntax = "proto3";

@@ -31,6 +31,8 @@ class Orchestrateur:
         self.ex = Executeur(depot, bus, self.horloge, config.delais_tentatives_s)
         self.workflows = Workflows(self.ex, clients, config, self)
         self._verrou = asyncio.Lock()
+        # Dernière alerte ROUGE du capteur par patient : délimite les épisodes de crise (voir sur_alerte)
+        self._derniere_alerte_rouge: dict[str, datetime] = {}
         self._taches: set[asyncio.Task] = set()
 
     # --- exécution en tâche de fond --------------------------------------------------------
@@ -63,6 +65,18 @@ class Orchestrateur:
                 if any(w["type"] == "A" for w in actifs):
                     return self._ignoree(alerte, "un workflow A est déjà en cours pour ce patient")
                 parent = next((w for w in actifs if w["type"] == "B"), None)
+                # Crise qui dure : le capteur rappelle l'alerte toutes les 60 s. Ces rappels appartiennent au même
+                # épisode : si son intervention a abouti (ambulance engagée), on ne la relance pas.
+                # Un déclenchement manuel (décision humaine) passe toujours.
+                if alerte.get("origine") != "MANUELLE":
+                    maintenant = self.horloge()
+                    precedente = self._derniere_alerte_rouge.get(p)
+                    self._derniere_alerte_rouge[p] = maintenant
+                    meme_episode = precedente is not None and (maintenant - precedente).total_seconds() < self.config.fenetre_episode_s
+                    if meme_episode and not parent:
+                        recente = await self._intervention_recente(p)
+                        if recente:
+                            return self._ignoree(alerte, f"crise toujours en cours : intervention {recente['id']} déjà engagée")
                 if parent:
                     await self._escalader(parent, alerte)
                 wf = await self.depot.creer_workflow("A", p, alerte, parent["id"] if parent else None,
@@ -79,6 +93,19 @@ class Orchestrateur:
         journal.info("Alerte %s %s : %s %s", niveau, p, action, wf["id"],
                      extra={"correlationId": wf["correlationId"], "workflowId": wf["id"], "patientId": p})
         return {"action": action, "workflowId": wf["id"]}
+
+    async def _intervention_recente(self, patient_id: str) -> dict | None:
+        """Dernier workflow A réussi du patient, s'il a commencé il y a moins que le délai de réarmement.
+        Un workflow A en ÉCHEC (ambulance non engagée) ne compte pas : une nouvelle alerte doit le relancer."""
+        derniers = await self.depot.lister(statut=None, type_="A", patient_id=patient_id, limite=5)
+        maintenant = self.horloge()
+        for w in derniers:
+            if w["statut"] not in ("TERMINE", "TERMINE_AVEC_AVERTISSEMENTS"):
+                continue
+            debut = w["debut"] if isinstance(w["debut"], datetime) else datetime.fromisoformat(str(w["debut"]))
+            if (maintenant - debut).total_seconds() < self.config.delai_rearmement_a_s:
+                return w
+        return None
 
     def _ignoree(self, alerte: dict, raison: str) -> dict:
         journal.info("Alerte %s %s ignorée : %s", alerte.get("niveauRisque"), alerte.get("patientId"), raison)

@@ -16,7 +16,7 @@ export default defineConfig({
       '/soap': versGateway,
       '/orchestrator': versGateway,
       '/graphql': { ...versGateway, ws: true },                 // subscriptions graphql-ws
-      '/teleconsultation': { ...versGateway, ws: true },        // REST + Socket.IO
+      '/teleconsultation': { ...versGateway, ws: true },        // REST + SignalR (WebSocket)
       '/health': versGateway,
     },
   },

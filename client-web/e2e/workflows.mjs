@@ -9,7 +9,7 @@
 //   1. Workflow A déclenché par le CAPTEUR (chute de P007) : 7 étapes, 4 protocoles,
 //      fiche d'intervention publiée en GraphQL
 //   2. Workflow B déclenché par le CAPTEUR (désaturation de P002) : téléconsultation créée,
-//      médecin et patient rejoignent la salle (Socket.IO), décision CONSULTATION_PRESENTIELLE
+//      médecin et patient rejoignent la salle (SignalR), décision CONSULTATION_PRESENTIELLE
 //   3. Workflow B, décision AMBULANCE (P006) : bascule vers un sous-workflow A
 //   4. Workflow B, erreur métier SOAP ACTE_NON_COUVERT (P005) : réorientation en présentiel
 //
@@ -17,7 +17,7 @@
 // Ces tests créent de vraies données (workflows, rendez-vous, alertes) : les lancer AVANT
 // « .\scripts\demo.ps1 preparer », qui repart d'une base neuve.
 // =============================================================================
-import { io } from 'socket.io-client';
+import { HttpTransportType, HubConnectionBuilder, LogLevel } from '@microsoft/signalr';
 
 const BASE = process.env.BASE_URL ?? 'http://localhost:8080';
 const CAPTEUR = process.env.CAPTEUR_URL ?? 'http://localhost:8090';
@@ -78,19 +78,27 @@ async function attendreStatut(id, statuts, delaiMs = 20_000) {
 const ids = async (patientId) => new Set((await workflows(`&patientId=${patientId}`)).map((w) => w.id));
 const etape = (w, code) => w.etapes.filter((e) => e.code === code).at(-1);
 
-/** Médecin et patient rejoignent la salle par Socket.IO, comme le client web : la téléconsultation passe EN_COURS. */
+/** Connexion SignalR au hub de la salle, à travers la Gateway (JWT en access_token), comme le client web. */
+function connexionSalle(base, jeton) {
+  return new HubConnectionBuilder()
+    .withUrl(`${base}/teleconsultation/hubs/salle`, { accessTokenFactory: () => jeton, transport: HttpTransportType.WebSockets })
+    .configureLogging(LogLevel.Warning)
+    .build();
+}
+
+/** Médecin et patient rejoignent la salle par SignalR, comme le client web : la téléconsultation passe EN_COURS. */
 async function rejoindreSalle(tlc, jetonMedecin, jetonPatient) {
-  const sockets = [];
+  const connexions = [];
   for (const j of [jetonMedecin, jetonPatient]) {
-    const s = io(`${BASE}/salle`, { path: '/teleconsultation/socket.io', transports: ['websocket'], auth: { token: j }, query: { token: j } });
-    sockets.push(s);
+    const c = connexionSalle(BASE, j);
+    connexions.push(c);
     const reponse = await Promise.race([
-      new Promise((ok) => s.on('connect', () => s.emit('join', { teleconsultationId: tlc.id }, ok))),
+      c.start().then(() => c.invoke('join', { teleconsultationId: tlc.id })),
       pause(8000).then(() => ({ ok: false, erreur: { message: 'pas de réponse à join' } })),
     ]);
     verifier(reponse.ok, `join refusé : ${reponse.erreur?.message}`);
   }
-  return () => sockets.forEach((s) => s.close());
+  return () => connexions.forEach((c) => void c.stop());
 }
 
 async function teleconsultationDuWorkflow(w) {

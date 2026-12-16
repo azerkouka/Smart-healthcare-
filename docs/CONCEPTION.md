@@ -26,7 +26,7 @@ flowchart LR
   GW -- /soap --> S1[S1 DPI & CNAM<br/>SOAP · Spring-WS :8081]
   GW -- /api --> S2[S2 Portail & RDV<br/>REST · FastAPI :8082]
   GW -- /graphql HTTP+WS --> S3[S3 Dashboard<br/>GraphQL · Apollo :4000]
-  GW -- /teleconsultation HTTP+WS --> S5[S5 Téléconsultation<br/>REST + Socket.IO :3000]
+  GW -- /teleconsultation HTTP+WS --> S5[S5 Téléconsultation<br/>REST + SignalR :3000]
 
   CAP[Capteur IoT virtuel<br/>Python :8090] -- gRPC client-stream --> S4[S4 Télémétrie<br/>gRPC :50051]
 
@@ -85,7 +85,7 @@ flowchart LR
 | S2 Portail & RDV | **REST** (JSON, OpenAPI 3.1) | Ce sont des ressources CRUD simples : créneaux, RDV, profil, ordonnances. REST utilise la sémantique HTTP : verbes, codes 200/201/204/400/404/409, cache, idempotence. Il se consomme depuis n'importe quel client, et sa documentation OpenAPI est générée automatiquement. |
 | S3 Dashboard médical | **GraphQL** (SDL, Apollo) | Le dashboard veut des **requêtes à la carte**. La fiche patient combine 5 sources en **un seul aller-retour**, sans sur- ni sous-récupération. Le schéma est typé et introspectable. Les subscriptions servent au temps réel, et le **DataLoader** évite le problème N+1. |
 | S4 Télémétrie | **gRPC** (Protocol Buffers, HTTP/2) | C'est un **streaming bidirectionnel performant** : client-stream depuis les capteurs, server-stream vers les consommateurs. Les messages binaires sont compacts, la latence est faible, et le contrat `.proto` génère des stubs pour Python et Node. |
-| S5 Téléconsultation | **WebRTC + WebSocket** (Socket.IO, AsyncAPI) + REST | Le média temps réel passe en **P2P** pour minimiser la latence et éviter de faire transiter des flux médicaux par le serveur. Le WebSocket sert uniquement à la signalisation (SDP/ICE) et à pousser les constantes. REST gère le cycle de vie de la ressource. |
+| S5 Téléconsultation | **WebRTC + WebSocket** (SignalR, AsyncAPI) + REST | Le média temps réel passe en **P2P** pour minimiser la latence et éviter de faire transiter des flux médicaux par le serveur. Le WebSocket sert uniquement à la signalisation (SDP/ICE) et à pousser les constantes. REST gère le cycle de vie de la ressource. |
 | Orchestrateur | REST (FastAPI) + SSE | Il est le chef d'orchestre des workflows. Il sert aussi de **pont gRPC → navigateur** : il relaie les flux gRPC en *Server-Sent Events*, car un navigateur ne parle pas gRPC natif. |
 
 ---
@@ -111,7 +111,7 @@ smart-healthcare/
 │   ├── dashboard-graphql/          # S3 Node · Apollo Server 5 · graphql-ws · DataLoader
 │   ├── telemetrie-grpc/            # S4 Python · grpcio · asyncio
 │   │   └── capteur/                #    capteur IoT virtuel (conteneur séparé)
-│   ├── teleconsultation/           # S5 Node · Express · Socket.IO
+│   ├── teleconsultation/           # S5 C# · .NET 10 · ASP.NET Core · SignalR
 │   ├── orchestrateur/              # Python · FastAPI · zeep · grpcio · httpx
 │   └── auth/                       # Python · FastAPI · PyJWT · bcrypt
 ├── gateway/nginx.conf
@@ -150,7 +150,7 @@ Le **build context Docker est la racine du dépôt**, pour que chaque service co
 | S3 Dashboard GraphQL | Apollo | 4000 | 4000* | Apollo Sandbox |
 | S4 Télémétrie gRPC | grpcio | 50051 (gRPC) + 8084 (HTTP `/health`) | 50051*, 8084* | réflexion gRPC activée pour grpcurl |
 | Capteur virtuel | Python | 8090 | 8090 | API de pilotage des scénarios (démo) |
-| S5 Téléconsultation | Express + Socket.IO | 3000 | 3000* | |
+| S5 Téléconsultation | ASP.NET Core (.NET 10) + SignalR | 3000 | 3000* | |
 | PostgreSQL | 16-alpine | 5432 | 5432* | |
 | coturn (optionnel) | coturn | 3478/udp | 3478 | profil compose `turn` |
 
@@ -166,7 +166,7 @@ Le client web, lui, ne passe que par la Gateway.
 | `/soap/` | dpi-soap:8081 | — | JWT (`/soap/dpi.wsdl` publique) |
 | `/api/` | portail-rest:8082 | — | JWT |
 | `/graphql` | dashboard-graphql:4000 | ✅ graphql-ws | JWT (en-tête, ou `?token=` pour le WS) |
-| `/teleconsultation/` | teleconsultation:3000 | ✅ Socket.IO | JWT (`auth.token` du handshake, ou `?token=`) |
+| `/teleconsultation/` | teleconsultation:3000 | ✅ SignalR | JWT (`Authorization` à la négociation, puis `?access_token=` à l'ouverture du WebSocket) |
 | `/orchestrator/` | orchestrateur:8000 | SSE (buffering désactivé) | JWT (`?token=` pour l'EventSource) |
 
 Les services exposent eux-mêmes ces préfixes. La Gateway **ne réécrit aucune URL**, donc
@@ -211,7 +211,7 @@ sequenceDiagram
 **Mise en œuvre (phase 8)** :
 - Gateway Nginx avec `auth_request` (voir `gateway/README.md`) ;
 - JWT HS256 avec secret partagé ;
-- **chaque service revérifie le jeton** : filtre de servlet (SOAP), dépendance FastAPI (REST, orchestrateur), contexte Apollo et `onConnect` du WebSocket (GraphQL), middleware Express et Socket.IO (téléconsultation), **intercepteur serveur gRPC** (télémétrie) ;
+- **chaque service revérifie le jeton** : filtre de servlet (SOAP), dépendance FastAPI (REST, orchestrateur), contexte Apollo et `onConnect` du WebSocket (GraphQL), intergiciel ASP.NET Core avant les hubs SignalR (téléconsultation), **intercepteur serveur gRPC** (télémétrie) ;
 - les appels entre services portent un **jeton de service SYSTEME** de 5 min, signé localement ;
 - le port public de la Gateway est configurable (`GATEWAY_PORT`, 8080 par défaut).
 
@@ -529,8 +529,8 @@ sequenceDiagram
   S5-)M: notification teleconsultation-planifiee (lien médecin)
   S5-)P: notification teleconsultation-planifiee (lien patient)
   Note over O: WF-B EN_ATTENTE (fin de l'appel)
-  M->>S5: join (Socket.IO)
-  P->>S5: join (Socket.IO) → EN_COURS
+  M->>S5: join (SignalR)
+  P->>S5: join (SignalR) → EN_COURS
   Note over M,P: WebRTC P2P + événements vitals (gRPC SuivreConstantes)
   M->>S5: POST /terminer {notes, decision}
   S5-)O: webhook teleconsultation-terminee
@@ -566,7 +566,7 @@ sequenceDiagram
 |---|---|
 | Alertes en direct (médecin) | S4 → orchestrateur → **GraphQL `ajouterAlerte`** → subscription `nouvelleAlerte` (graphql-ws) → dashboard |
 | Courbes des constantes (médecin) | S4 `SuivreConstantes` → orchestrateur → **SSE** `/orchestrator/flux/constantes/{patientId}` |
-| Constantes pendant l'appel | S4 `SuivreConstantes` → S5 → événement Socket.IO `vitals` |
+| Constantes pendant l'appel | S4 `SuivreConstantes` → S5 → événement SignalR `vitals` |
 | Avancement des workflows (admin) | orchestrateur → SSE `/orchestrator/workflows/flux` |
 | Santé des services (admin) | `GET /orchestrator/sante`, qui agrège les `/health` des 7 composants et le health-check gRPC standard |
 

@@ -1,6 +1,7 @@
 """Point d'entrée : uvicorn --factory app.main:creer_application"""
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from contextlib import asynccontextmanager
@@ -56,11 +57,26 @@ def creer_application(config: Config | None = None, horloge: Horloge | None = No
         # Schéma géré par SQLAlchemy (création si absent) : suffisant pour ce service de démo
         Base.metadata.create_all(moteur)
         app.state.sessions = fabrique_sessions(moteur)
+        tache_planning = None
         if config.donnees_demo:
             with app.state.sessions() as session:
                 seed.initialiser(session, app.state.horloge.maintenant())
+                seed.completer_planning(session, app.state.horloge.maintenant())
+
+            async def prolonger_planning():
+                # Planning glissant : chaque heure, les 14 prochains jours sont complétés
+                while True:
+                    await asyncio.sleep(3600)
+                    try:
+                        with app.state.sessions() as s:
+                            await asyncio.to_thread(seed.completer_planning, s, app.state.horloge.maintenant())
+                    except Exception:  # noqa: BLE001 : la tâche ne doit jamais s'arrêter sur une erreur passagère
+                        log.exception("Prolongation du planning impossible (nouvel essai dans 1 h)")
+            tache_planning = asyncio.create_task(prolonger_planning())
         log.info("Service portail-rest prêt")
         yield
+        if tache_planning:
+            tache_planning.cancel()
         moteur.dispose()
 
     app = FastAPI(title="Service 2 — Portail Patient & Rendez-vous", version="1.0.0", description=DESCRIPTION,

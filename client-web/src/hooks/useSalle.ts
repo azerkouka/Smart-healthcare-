@@ -1,14 +1,14 @@
-// Salle de téléconsultation : WebRTC pair à pair, signalisation Socket.IO (namespace /salle du service 5).
+// Salle de téléconsultation : WebRTC pair à pair, signalisation SignalR (hub /teleconsultation/hubs/salle du service 5, .NET).
 //
 // Protocole (voir contracts/asyncapi/teleconsultation.asyncapi.yaml) :
-//   join → joined { initiateur, pairPresent, iceServers }
+//   invoke('join') → joined { initiateur, pairPresent, iceServers }
 //   Le MÉDECIN est l'initiateur : il crée l'offre quand le patient est présent (joined.pairPresent
 //   ou peer-joined). Le PATIENT répond. Les candidats ICE transitent par « signal ».
 //   peer-left → on repart d'une connexion neuve et on attend le retour du pair.
 //   call-ended → le médecin a terminé : fin de l'appel des deux côtés.
 //   vitals → constantes du patient pendant l'appel (relayées par le service 5).
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { io, type Socket } from 'socket.io-client';
+import { HttpTransportType, HubConnectionBuilder, LogLevel, type HubConnection } from '@microsoft/signalr';
 import { jetonCourant } from '../api/jeton';
 import type { Mesure } from '../api/types';
 import { ajouterMesure } from '../composants/Constantes';
@@ -45,7 +45,7 @@ export function useSalle(teleconsultationId: string | undefined) {
   const [micro, setMicro] = useState(true);
   const [camera, setCamera] = useState(true);
 
-  const socket = useRef<Socket | null>(null);
+  const connexion = useRef<HubConnection | null>(null);
   const pc = useRef<RTCPeerConnection | null>(null);
   const local = useRef<MediaStream | null>(null);
 
@@ -57,7 +57,7 @@ export function useSalle(teleconsultationId: string | undefined) {
     let candidatsEnAttente: RTCIceCandidateInit[] = [];
     let fileSignaux: Promise<void> = Promise.resolve();     // traite les signaux dans l'ordre d'arrivée
 
-    const envoyer = (s: Signal) => socket.current?.emit('signal', s);
+    const envoyer = (s: Signal) => { void connexion.current?.send('signal', s).catch(() => {}); };
 
     function nouvelleConnexion(): RTCPeerConnection {
       pc.current?.close();
@@ -125,20 +125,22 @@ export function useSalle(teleconsultationId: string | undefined) {
       setAvertissementMedia(avertissement);
       setEtat('connexion');
 
-      const jeton = jetonCourant() ?? '';
-      const s = io('/salle', {
-        path: '/teleconsultation/socket.io', transports: ['websocket'], auth: { token: jeton }, query: { token: jeton },
-      });
-      socket.current = s;
+      // Le JWT part en Authorization à la négociation, puis en ?access_token= à l'ouverture du WebSocket
+      const c = new HubConnectionBuilder()
+        .withUrl('/teleconsultation/hubs/salle', {
+          accessTokenFactory: () => jetonCourant() ?? '', transport: HttpTransportType.WebSockets,
+        })
+        .withAutomaticReconnect()
+        .configureLogging(LogLevel.Warning)
+        .build();
+      connexion.current = c;
+      const entrer = () => c.invoke('join', { teleconsultationId }).catch((e) => { if (actif) setErreur(String(e)); });
 
-      // (Re)connexion : on (re)demande l'entrée en salle
-      s.on('connect', () => s.emit('join', { teleconsultationId }));
-      s.on('connect_error', (e) => setErreur(`Connexion à la salle impossible : ${e.message}`));
-      s.on('erreur', (e: { code: string; message: string }) => {
+      c.on('erreur', (e: { code: string; message: string }) => {
         setErreur(e.message);
         if (['TELECONSULTATION_TERMINEE', 'NON_AUTORISE', 'RESSOURCE_INTROUVABLE', 'TELECONSULTATION_INCONNUE', 'SALLE_PLEINE', 'ROLE_DEJA_PRIS'].includes(e.code)) setEtat('erreur');
       });
-      s.on('joined', (r: Rejoint) => {
+      c.on('joined', (r: Rejoint) => {
         setErreur(null);
         iceServers = r.iceServers ?? [];
         initiateur = r.initiateur;
@@ -146,34 +148,45 @@ export function useSalle(teleconsultationId: string | undefined) {
         if (r.initiateur && r.pairPresent) void offrir().catch((e) => setErreur(String(e)));
         else { nouvelleConnexion(); setEtat(r.pairPresent ? 'negociation' : 'attente-pair'); }
       });
-      s.on('peer-joined', () => {
+      c.on('peer-joined', () => {
         setPairPresent(true);
         if (initiateur) void offrir().catch((e) => setErreur(String(e)));
         else setEtat('negociation');
       });
-      s.on('peer-left', () => {
+      c.on('peer-left', () => {
         setPairPresent(false);
         nouvelleConnexion();
         setEtat('attente-pair');
       });
-      s.on('signal', (sig: Signal) => {
+      c.on('signal', (sig: Signal) => {
         fileSignaux = fileSignaux.then(() => traiterSignal(sig)).catch((e) => setErreur(`Signalisation : ${e}`));
       });
-      s.on('vitals', (m: Mesure) => setMesures((serie) => ajouterMesure(serie, m)));
-      s.on('call-ended', (f: FinAppel) => {
+      c.on('vitals', (m: Mesure) => setMesures((serie) => ajouterMesure(serie, m)));
+      c.on('call-ended', (f: FinAppel) => {
         setFin(f);
         setEtat('terminee');
         pc.current?.close();
         local.current?.getTracks().forEach((t) => t.stop());
-        s.close();
+        void c.stop();
       });
+      // Reconnexion automatique (réseau coupé, redémarrage du service) : on redemande l'entrée en salle
+      c.onreconnected(() => { void entrer(); });
+
+      try {
+        await c.start();
+      } catch (e) {
+        if (actif) setErreur(`Connexion à la salle impossible : ${e instanceof Error ? e.message : String(e)}`);
+        return;
+      }
+      if (actif) await entrer();
     })();
 
     return () => {
       actif = false;
-      socket.current?.emit('leave');
-      socket.current?.close();
-      socket.current = null;
+      const c = connexion.current;
+      connexion.current = null;
+      // « leave » (départ volontaire, raison QUITTE) puis fermeture
+      if (c) void c.send('leave').catch(() => {}).finally(() => { void c.stop(); });
       pc.current?.close();
       pc.current = null;
       local.current?.getTracks().forEach((t) => t.stop());
